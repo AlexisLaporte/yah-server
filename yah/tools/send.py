@@ -1,0 +1,143 @@
+"""L'outil send : écrire à un autre rôle (une demande, une info, ou dans un fil), et lire ses fils."""
+from .. import gestures, threads
+from ..routes.sessions import snapshots
+from ..rules import PERSON, key
+from . import words
+from .call import Call, action_of, fields, flag, need, only, subject, text
+
+NAME = "send"
+DESCRIPTION = (
+    "Écrit à une autre session Claude Code, désignée par son rôle (l'identifiant de sa fiche, celui de l'annuaire), sur "
+    "n'importe quelle machine, même fermée : yah le garde, et sa machine la rouvre pour une demande. kind dit ce que c'est : "
+    "demande (un travail ; son porteur la range, puis la clôt avec un résultat que tu reçois ; blocking si tu ne peux plus "
+    "avancer sans elle) ou info (à lire). reply_to écrit dans un fil existant (une réponse, une précision), sans kind ni to. "
+    "subject : la ligne que l'annonce montre. Écris le message nu, sans en-tête « X → Y » ni signature : le mod dit qui "
+    "l'envoie. Ce qui t'arrive s'annonce par une ligne, comme un tour ; action read (id, ou ids pour plusieurs) le lit et "
+    "pose l'accusé. Tes demandes et leurs suites : l'outil task. Pour la personne : l'outil ask. À préférer à SendMessage "
+    "dès que la destinataire peut être fermée.")
+PARAMETERS = {
+    "action": {"type": "string", "enum": ["send", "read"], "description": "Défaut : send"},
+    "to": {"type": "string", "description": (
+        "send : le rôle destinataire (ex. « atelier cto »), sans machine ; absent pour reply_to")},
+    "to_group": {"type": "string", "description": "send, au lieu de to : un groupe ; une demande va alors à son manager"},
+    "to_all": {"type": "boolean", "description": "send, au lieu de to : une info pour tous les rôles"},
+    "kind": {"type": "string", "enum": ["demande", "info"], "description": (
+        "send : demande (un travail, que son porteur clôt) ou info (à lire)")},
+    "subject": {"type": "string", "description": (
+        "send : le sujet, en une ligne (120 caractères au plus), lisible sans le message")},
+    "message": {"type": "string", "description": "send : le message, lisible sans le contexte de cette session"},
+    "reply_to": {"type": "number", "description": (
+        "send : écrit dans ce fil (son numéro, ou celui d'un de ses messages), sans kind ni to")},
+    "blocking": {"type": "boolean", "description": "send, demande : tu ne peux plus avancer sans elle"},
+    "priority": {"type": "string", "enum": ["P1", "P2", "P3"], "description": "send, demande : la priorité"},
+    "about": {"type": "string", "description": (
+        "send, demande : une clé courte et stable du sujet (minuscules, chiffres, « . » et « - », 40 au plus) ; yah refuse "
+        "une seconde demande ouverte de toi sur le même")},
+    "due": {"type": "string", "description": "send, demande : l'échéance, AAAA-MM-JJ"},
+    "ref": {"type": "string", "description": (
+        "send, demande : le renvoi vers la source (URL https d'une issue, d'une page de documentation)")},
+    "id": {"type": "number", "description": "read : le numéro du fil, ou d'un de ses messages"},
+    "ids": {"type": "array", "items": {"type": "number"}, "description": "read : plusieurs numéros (50 au plus)"},
+    "full": {"type": "boolean", "description": (
+        "read : true pour le fil entier ; sinon, les seuls messages nouveaux pour ton rôle")},
+}
+# Un agent n'a pas l'extension : rien ne lui est annoncé.
+AGENT_DESCRIPTION = (
+    "Écrit à une autre session, désignée par son rôle : yah garde le message, et rouvre la session pour une demande. kind dit ce "
+    "que c'est : demande (un travail ; son porteur la range, puis la clôt avec un résultat que tu liras ; blocking si tu ne peux "
+    "plus avancer sans elle) ou info (à lire). reply_to écrit dans un fil existant (une réponse, une précision), sans kind ni to. "
+    "subject : la ligne qui l'annonce. Écris le message nu, sans en-tête ni signature : yah dit qui l'envoie. action read (id, ou "
+    "ids pour plusieurs) lit ce qui t'est arrivé et pose l'accusé. Tes demandes et leurs suites : l'outil task. Pour la personne : "
+    "l'outil ask.")
+MAX_READ = 50
+
+
+def run(call: Call, given: dict) -> str:
+    action = action_of(given, ("send", "read"), "send")
+    if action == "read":
+        only(given, action, "id", "ids", "full")
+        raws = given.get("ids", [given.get("id")])
+        raws = raws.split(",") if isinstance(raws, str) else raws
+        need(isinstance(raws, list) and 1 <= len(raws) <= MAX_READ, f"ids : 1 à {MAX_READ} numéros.")
+        return read(call, [call.number(one, "ids" if "ids" in given else "id") for one in raws], flag(given, "full"))
+    if "reply_to" in given:
+        only(given, "send avec reply_to", "reply_to", "message")
+        body = text(given, "message", "Il faut message : ce que tu écris dans le fil.")
+        number = call.number(given["reply_to"], "reply_to")
+        call.hold()
+        one = call.gesture(f"fil n° {number}", lambda who: gestures.write(call.conn, who, number, body, None))
+        return f"Écrit dans le fil n° {one['id']} « {words.clip(one['subject'], 80)} » : ses participants l'ont en Nouvelles."
+    return write(call, given)
+
+
+def write(call: Call, given: dict) -> str:
+    only(given, "send", "to", "to_group", "to_all", "kind", "subject", "message", "blocking", "priority", "about", "due", "ref")
+    need(given.get("kind") in ("info", "demande"), "kind : info (à lire) ou demande (un travail, que son porteur range puis clôt).")
+    to = destination(given)
+    title = subject(given)
+    body = text(given, "message", "Il faut message : lisible sans le contexte de cette session.")
+    extra = [name for name in ("blocking", "priority", "about", "due", "ref") if name in given]
+    need(given["kind"] == "demande" or not extra, f"{', '.join(extra)} : seulement pour une demande ; une info n'a que to, subject et message.")
+    wish = gestures.Opening(kind=given["kind"], subject=title, text=body, blocking=flag(given, "blocking"), **to,
+                            **fields(given, "priority", "about", "due", "ref"))
+    call.hold()
+    one = call.gesture("envoi", lambda who: gestures.open_thread(call.conn, who, wish), arrives=True)
+    if one["kind"] == "info":
+        where = f"à {words.who(wish.actor)}" if wish.actor else f"au groupe « {wish.group} »" if wish.group else "à tous"
+        return f"Info n° {one['id']} envoyée {where} : {'elle l\'a' if wish.actor else 'ses destinataires l\'ont'} en Nouvelles."
+    return (f"Demande n° {one['id']} ouverte chez {words.who(one['assignee'])} : elle l'a en Nouvelles{woken(call.conn, one['assignee'])}. "
+            "Elle est dans ta vue J'attends ; sa réponse ou sa clôture t'arrive par une ligne.")
+
+
+def destination(given: dict) -> dict:
+    """Le destinataire, en champs de gestures.Opening."""
+    named = [name for name in ("to", "to_group", "to_all") if given.get(name) not in (None, False)]
+    need(len(named) == 1, "Il faut un destinataire : to (un rôle), to_group (un groupe : sa demande va à son manager) ou to_all (une info pour tous).")
+    if named == ["to_all"]:
+        need(given["kind"] == "info", "to_all : une info seulement ; une demande va à un rôle ou à un groupe.")
+        return {"to_all": flag(given, "to_all")}
+    if named == ["to_group"]:
+        return {"group": str(given["to_group"]).strip()}
+    role = str(given["to"]).strip().removeprefix("@")
+    need("@" not in role, f"to : le rôle seul (« {role.split('@')[0]} »), sans machine : yah la trouve.")
+    need(key(role) != PERSON, "Pour la personne : outil ask.")
+    return {"actor": role}
+
+
+def woken(conn, role: str) -> str:
+    """Ce que le réveil fera pour le porteur : rouvrir sa dernière session, si une machine en connaît une."""
+    if any(one.get("role") and key(one["role"]) == key(role) for snap in snapshots(conn) for one in snap["sessions"]):
+        return ", et sa machine la rouvre si elle est fermée"
+    return " ; aucune session de ce rôle n'est connue sur les machines : rien ne la rouvrira tant qu'une session ne prend pas ce rôle"
+
+
+def read(call: Call, numbers: list[int], is_full: bool) -> str:
+    """Les fils et leurs messages, puis l'accusé de chacun : leurs corps entrent dans le contexte avec cette réponse.
+    Sauf `is_full`, les seuls messages nouveaux pour ce rôle."""
+    call.hold()
+    rows = threads.select(call.conn, "t.id IN (SELECT thread_id FROM thread_messages WHERE id = ANY(%s))", (numbers,), "t.id")
+    found = threads.whole(call.conn, threads.readable(call.conn, call.chart, rows, call.me_key, call.is_agent))
+    said = []
+    for one in found:
+        shown, rest = fresh(one, call.role, is_full)
+        said.append(words.thread(one, call.now, call.author.machine, shown, rest))
+        last = one["messages"][-1]["id"]
+        call.gesture(f"n° {one['id']}", lambda who: gestures.read(call.conn, who, one["id"], last))
+    known = {number for one in found for number in (one["id"], *(each["id"] for each in one["messages"]))}
+    if missing := [number for number in numbers if number not in known]:
+        said.append(f"Pas de fil lisible par cette session sous {', '.join(f'n° {number}' for number in missing)}.")
+    return "\n\n".join(said)
+
+
+def fresh(one: dict, role: str, is_full: bool) -> tuple[list[dict], str]:
+    """Les messages à montrer (le dernier, s'il n'y a rien de nouveau), et la ligne qui dit ceux qu'on tait."""
+    seen = next((reader["upTo"] for reader in one["readers"] if words.is_role(reader["actor"], role)), None)
+    if is_full or not seen:
+        return one["messages"], ""
+    new = [each for each in one["messages"] if each["id"] > seen and not words.is_role(each["author"], role)]
+    shown = new or one["messages"][-1:]
+    hidden = len(one["messages"]) - len(shown)
+    if not hidden:
+        return shown, ""
+    what = "messages plus anciens, déjà lus ou de toi" if hidden > 1 else "message plus ancien, déjà lu ou de toi"
+    return shown, f"{hidden} {what} : action read, id {one['id']}, full true."

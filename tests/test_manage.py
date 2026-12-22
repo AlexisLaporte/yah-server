@@ -1,0 +1,250 @@
+"""Gérer les projets et les rôles depuis le site : créer, déplacer, archiver d'un geste, rouvrir."""
+import re
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import psycopg
+
+from conftest import ORIGIN, actor, assertion, found, project, quoted, seat, text
+from test_sessions import publish, session
+from test_threads import on, start, views
+
+
+def as_person(origin=ORIGIN):
+    return {"Cf-Access-Jwt-Assertion": assertion(email="camille@exemple.fr", sub="u-1"), "Origin": origin}
+
+
+def get(client, path, status=200):
+    answer = client.get(path, headers=as_person())
+    assert answer.status_code == status, answer.text
+    return answer.text
+
+
+def post(client, path, origin=ORIGIN, **fields):
+    return client.post(path, headers=as_person(origin), data=fields, follow_redirects=False)
+
+
+def stamp(page: str) -> str:
+    return re.search(r'name="stamp" value="([^"]+)"', page).group(1)
+
+
+def state(machine, role):
+    now = found(machine, f"/actors/{quoted(role)}")
+    return now["status"], now["group"], now["manager"]
+
+
+def small_team(machine):
+    """vitrine : cto, et dev sous lui, et seo sous dev."""
+    seat(machine, "vitrine", "vitrine dev", boss="vitrine cto")
+    assert actor(machine, "vitrine seo", group="vitrine", manager="vitrine dev").status_code == 200
+
+
+def test_a_project_is_archived_with_its_roles_then_reopened(app_client, machines):
+    vps = machines["serveur"]
+    small_team(vps)
+    assert text(vps, "/actors/vitrine%20dev/card", "# vitrine dev").status_code == 200
+    assert actor(vps, "vitrine seo", status="archived").status_code == 200
+    page = get(app_client, "/projet/vitrine/archiver")
+    assert "Archiver le projet et ses 2 rôles" in page and "vitrine seo" not in page
+    done = post(app_client, "/projet/vitrine/archiver", stamp=stamp(page))
+    assert done.status_code == 303 and done.headers["location"] == "/archives?ok=archive"
+    now = found(vps, "/projects/vitrine")
+    assert now["status"] == "archived" and now["author"] == {
+        "machine": "navigateur", "role": "Camille", "session": "u-1", "surface": None}
+    assert state(vps, "vitrine cto") == ("archived", "vitrine", None)
+    assert state(vps, "vitrine dev") == ("archived", "vitrine", "vitrine cto")
+    assert 'href="/projet/vitrine"' in get(app_client, "/archives?ok=archive")
+    assert "/projet/vitrine" not in get(app_client, "/equipe")
+    # Les rôles archivés du même geste sont cochés d'avance, pas celui qui l'était déjà.
+    page = get(app_client, "/projet/vitrine")
+    assert 'value="vitrine cto" checked' in page and 'value="vitrine dev" checked' in page
+    assert 'value="vitrine seo">' in page and "archivé avant le projet" in page
+    # Un rôle sans son manager ne se rouvre pas, et rien n'est changé à moitié.
+    lone = post(app_client, "/projet/vitrine/rouvrir", version=now["version"], role=["vitrine dev"])
+    assert lone.status_code == 409 and "vitrine cto" in lone.text
+    assert found(vps, "/projects/vitrine")["status"] == "archived"
+    back = post(app_client, "/projet/vitrine/rouvrir", version=now["version"], role=["vitrine dev", "vitrine cto"])
+    assert back.status_code == 303
+    assert state(vps, "vitrine dev") == ("active", "vitrine", "vitrine cto")
+    assert state(vps, "vitrine seo")[0] == "archived"
+    assert found(vps, "/actors/vitrine%20dev/card")["body"] == "# vitrine dev"
+    assert "Projet rouvert" in get(app_client, "/projet/vitrine")
+
+
+def test_an_archive_answers_only_for_what_the_page_showed(app_client, machines):
+    vps = machines["serveur"]
+    small_team(vps)
+    seen = stamp(get(app_client, "/projet/vitrine/archiver"))
+    assert actor(vps, "vitrine contenu", group="vitrine", manager="vitrine cto").status_code == 200
+    late = post(app_client, "/projet/vitrine/archiver", stamp=seen)
+    assert late.status_code == 412 and "vitrine contenu" in late.text
+    assert state(vps, "vitrine dev")[0] == "active"
+
+
+def test_active_sessions_and_outside_roles_block_an_archive(app_client, machines):
+    vps = machines["serveur"]
+    small_team(vps)
+    seen = stamp(get(app_client, "/projet/vitrine/archiver"))
+    publish(vps, session("vitrine dev", state="working", terminal={"kind": "tmux", "session": "vitrine dev"}))
+    page = get(app_client, "/projet/vitrine/archiver")
+    assert "ne peut pas encore être archivé" in page and "tmux attach" in page and 'name="stamp"' not in page
+    assert post(app_client, "/projet/vitrine/archiver", stamp=seen).status_code == 409
+    publish(vps)
+    seat(vps, "autre", boss="autre cto")
+    assert actor(vps, "autre dev", group="autre", manager="vitrine cto").status_code == 200
+    assert "autre dev" in get(app_client, "/projet/vitrine/archiver")
+    assert post(app_client, "/projet/vitrine/archiver", stamp=seen).status_code == 409
+    assert found(vps, "/projects/vitrine")["status"] == "active"
+
+
+def test_the_person_archives_a_project_reserved_to_a_machine(app_client, machines, database):
+    vps = machines["serveur"]
+    small_team(vps)
+    with psycopg.connect(database) as conn:
+        conn.execute("INSERT INTO group_reservations (group_name, machine) VALUES ('vitrine', 'serveur')")
+    assert actor(machines["portable"], "vitrine seo", status="archived").status_code == 403
+    page = get(app_client, "/projet/vitrine/archiver")
+    assert post(app_client, "/projet/vitrine/archiver", stamp=stamp(page)).status_code == 303
+    assert found(vps, "/projects/vitrine")["status"] == "archived"
+
+
+def test_a_project_and_a_role_are_created(app_client, machines):
+    vps = machines["serveur"]
+    assert post(app_client, "/projets/nouveau", name="Vitrine", folder="").status_code == 404
+    bad = post(app_client, "/projets/nouveau", name="vitrine", folder="/home/x")
+    assert bad.status_code == 422 and 'value="/home/x"' in bad.text
+    made = post(app_client, "/projets/nouveau", name="vitrine", folder="/data/vitrine")
+    assert made.status_code == 303 and made.headers["location"] == "/projet/vitrine?ok=projet"
+    assert found(vps, "/projects/vitrine")["folder"] == "/data/vitrine"
+    assert post(app_client, "/projets/nouveau", name="vitrine", folder="").status_code == 412
+    assert "aucun rôle" in get(app_client, "/equipe")
+    made = post(app_client, "/projet/vitrine/role", name="vitrine cto", manager="")
+    assert made.headers["location"] == "/role/vitrine%20cto?ok=role"
+    # Le manager du projet est proposé pour le rôle suivant.
+    assert 'value="vitrine cto" selected' in get(app_client, "/projet/vitrine/role")
+    assert post(app_client, "/projet/vitrine/role", name="vitrine dev", manager="vitrine cto").status_code == 303
+    assert state(vps, "vitrine dev") == ("active", "vitrine", "vitrine cto")
+    assert post(app_client, "/projet/vitrine/role", name="Vitrine DEV", manager="").status_code == 412
+    page = get(app_client, "/projet/vitrine")
+    assert page.index("/role/vitrine%20cto") < page.index("/role/vitrine%20dev") and "vitrine dev créé" in page
+    folder = post(app_client, "/projet/vitrine/dossier", version=1, folder="")
+    assert folder.status_code == 303 and found(vps, "/projects/vitrine")["folder"] is None
+
+
+def test_a_role_changes_manager_and_project(app_client, machines):
+    vps = machines["serveur"]
+    small_team(vps)
+    assert project(vps, "autre").status_code == 200
+    page = get(app_client, "/role/vitrine%20dev")
+    # Ni lui-même ni un rôle sous lui n'est proposé comme manager.
+    choices = page[page.index('id="manager"'):page.index("</select>", page.index('id="manager"'))]
+    assert "vitrine cto" in choices and "vitrine dev" not in choices and "vitrine seo" not in choices
+    assert "des rôles sont sous lui : vitrine seo" in page
+    loop = post(app_client, "/role/vitrine%20dev", version=1, group="vitrine", manager="vitrine seo")
+    assert loop.status_code == 422 and "cycle" in loop.text
+    assert post(app_client, "/role/vitrine%20dev", version=1, group="", manager="").status_code == 422
+    moved = post(app_client, "/role/vitrine%20dev", version=1, group="autre", manager="")
+    assert moved.status_code == 303 and state(vps, "vitrine dev") == ("active", "autre", None)
+    assert post(app_client, "/role/vitrine%20dev", version=1, group="autre", manager="").status_code == 412
+    assert "part vers autre" in get(app_client, "/projet/vitrine")
+    assert "arrive de vitrine" in get(app_client, "/projet/autre")
+    transverse = post(app_client, "/role/vitrine%20seo", version=1, group="_", manager="")
+    assert transverse.status_code == 303 and state(vps, "vitrine seo") == ("active", None, None)
+    assert "/role/vitrine%20seo" in get(app_client, "/projet/_")
+
+
+def test_a_role_is_archived_and_reopened_from_its_page(app_client, machines):
+    vps = machines["serveur"]
+    small_team(vps)
+    assert post(app_client, "/role/vitrine%20seo/archiver", version=1).status_code == 303
+    page = get(app_client, "/role/vitrine%20seo")
+    assert "Archivé par Camille" in page and "Rouvrir le rôle" in page
+    assert "/role/vitrine%20seo" in get(app_client, "/archives")
+    assert post(app_client, "/role/vitrine%20seo", version=2, group="vitrine", manager="vitrine cto",
+                reopen="1").headers["location"].endswith("ok=rouvert")
+    assert state(vps, "vitrine seo") == ("active", "vitrine", "vitrine cto")
+    publish(vps, session("vitrine seo"))
+    assert "Impossible tant que sa session est active sur serveur" in get(app_client, "/role/vitrine%20seo")
+    assert post(app_client, "/role/vitrine%20seo/archiver", version=3).status_code == 409
+
+
+def test_a_role_page_shows_its_views(app_client, machines):
+    vps = machines["serveur"]
+    small_team(vps)
+    now_, later = (start(vps, "vitrine dev", role="vitrine dev", subject=f"Tâche <{n}>", text=None, queue=queue)["id"]
+                   for n, queue in ((1, "now"), (2, "later")))
+    fresh = start(vps, "vitrine dev", role="vitrine cto", subject="Toute neuve")["id"]
+    asked = start(vps, "personne", role="vitrine dev", subject="On publie ?")["id"]
+    start(vps, "vitrine seo", role="vitrine dev", subject="Relire")
+    done = start(vps, "vitrine dev", role="vitrine dev", subject="Finie", text=None)["id"]
+    on(vps, done, "/close", "vitrine dev", status="faite", result="abc123")
+    page = get(app_client, "/role/vitrine%20dev")
+    order = ["Nouvelles", "Toute neuve", "Maintenant", "Tâche &lt;1&gt;", "Plus tard", "Tâche &lt;2&gt;", "J&#x27;attends",
+             "On publie ?", "Relire", "Dernières clôtures", "Finie", "abc123"]
+    places = [page.index(one, page.index("Nouvelles")) for one in order]
+    assert places == sorted(places) and "<1>" not in page
+    # Tout s'ouvre d'ici : ce qui l'attend dans sa boîte, le reste à lire.
+    assert f'href="/boite/{asked}"' in page and all(f'href="/demande/{one}"' in page for one in (fresh, now_, later, done))
+
+
+def test_a_project_page_shows_all_its_demands(app_client, machines):
+    vps = machines["serveur"]
+    small_team(vps)
+    seat(vps, "autre", boss="autre cto")
+    day = datetime.now(ZoneInfo("Europe/Paris")).date()
+    start(vps, "vitrine dev", role="vitrine dev", subject="Vieille première", text=None)
+    start(vps, "vitrine dev", role="vitrine cto", subject="Pas rangée", blocking=True)
+    start(vps, "vitrine seo", role="vitrine seo", subject="Presse", text=None, priority="P1", due=str(day + timedelta(1)),
+          ref="https://github.com/a/b/issues/1")
+    start(vps, "vitrine seo", role="vitrine seo", subject="Un jour", text=None, queue="later", due=str(day + timedelta(40)))
+    start(vps, "personne", role="vitrine cto", subject="On publie ?")
+    start(vps, "autre cto", role="vitrine cto", subject="Ailleurs")
+    start(vps, "autre cto", role="autre cto", subject="Pas à nous", text=None)
+    done = start(vps, "vitrine dev", role="vitrine dev", subject="Finie", text=None)["id"]
+    on(vps, done, "/close", "vitrine dev", status="faite", result="abc123")
+    page = get(app_client, "/projet/vitrine")
+    page = page[page.index("<h2>Demandes</h2>"):]
+    order = ["5 ouvertes", "2 remontent", "Attendent ta réponse", "On publie ?", "P1", "Presse", "P3", "1 remonte", "Pas rangée",
+             "Vieille première", "Un jour", "revient le", "P1 · Now", "Presse", "GitHub ›", "Attendues d&#x27;ailleurs", "Ailleurs",
+             "Dernières closes", "Finie", "abc123"]
+    at = 0
+    for one in order:
+        at = page.index(one, at) + len(one)
+    assert "Pas à nous" not in page and "/historique" not in page
+    for _ in range(15):
+        on(vps, start(vps, "vitrine dev", role="vitrine dev", text=None)["id"], "/close", "vitrine dev", status="faite", result="x")
+    assert 'href="/historique?voir=tout&amp;projet=vitrine"' in get(app_client, "/projet/vitrine")
+
+
+def test_archiving_gives_open_demands_back(app_client, machines):
+    vps = machines["serveur"]
+    small_team(vps)
+    seat(vps, "autre", boss="autre cto")
+    given = start(vps, "vitrine dev", role="autre cto", subject="Refaire la page")["id"]
+    kept = start(vps, "autre cto", role="vitrine dev", subject="Donner un avis")["id"]
+    page = get(app_client, "/projet/vitrine/archiver")
+    assert "Refaire la page" in page and "Donner un avis" not in page
+    # Une demande arrivée depuis n'est pas abandonnée sans avoir été montrée.
+    second = start(vps, "vitrine seo", role="autre cto", subject="Arrivée depuis")["id"]
+    assert post(app_client, "/projet/vitrine/archiver", stamp=stamp(page)).status_code == 412
+    page = get(app_client, "/projet/vitrine/archiver")
+    assert post(app_client, "/projet/vitrine/archiver", stamp=stamp(page)).status_code == 303
+    assert views(vps, "autre cto")["news"] == [given, kept, second]
+    found = vps.call("GET", f"/threads?ids={given},{kept}", role="autre%20cto", session="0" * 8 + "-0000-4000-8000-" + "0" * 12).json()["threads"]
+    assert [(one["status"], one["messages"][-1]["text"]) for one in found] == [("abandonnee", "projet archivé"), ("ouverte", "corps")]
+
+
+def test_only_the_person_from_a_page_of_yah_manages(app_client, machines):
+    small_team(machines["serveur"])
+    seen = stamp(get(app_client, "/projet/vitrine/archiver"))
+    writes = {"/projets/nouveau": {"name": "x"}, "/projet/vitrine/archiver": {"stamp": seen}, "/projet/vitrine/rouvrir": {"version": 1},
+              "/projet/vitrine/dossier": {"version": 1}, "/projet/vitrine/role": {"name": "x"}, "/role/vitrine%20dev": {"version": 1},
+              "/role/vitrine%20seo/archiver": {"version": 1}}
+    for path, fields in writes.items():
+        assert post(app_client, path, origin="https://mechant.example", **fields).status_code == 403, path
+        assert app_client.post(path, headers={"Origin": ORIGIN}, data=fields).status_code == 401, path
+        # Une session, avec son jeton de machine, n'est pas la personne.
+        assert machines["serveur"].call("POST", path, headers={"Origin": ORIGIN}, data=fields).status_code == 403, path
+    for path in ("/projet/vitrine", "/projets/nouveau", "/projet/vitrine/archiver", "/projet/vitrine/role", "/role/vitrine%20dev", "/archives"):
+        assert app_client.get(path).status_code == 401, path
+    assert get(app_client, "/projet/inconnu", 404) and get(app_client, "/role/inconnu", 404)

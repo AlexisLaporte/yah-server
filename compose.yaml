@@ -1,0 +1,51 @@
+# yah et sa base. Copier .env.example en .env, le remplir, puis : docker compose up -d
+# yah n'écoute que sur cette machine (127.0.0.1:5010) : le servir en https par un relais (Caddy, nginx…).
+name: yah
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${YAH_DB_ADMIN_PASSWORD:?à remplir dans .env}
+      YAH_DB_OWNER_PASSWORD: ${YAH_DB_OWNER_PASSWORD:?à remplir dans .env}
+      YAH_DB_APP_PASSWORD: ${YAH_DB_APP_PASSWORD:?à remplir dans .env}
+    volumes:
+      - data:/var/lib/postgresql/data
+      - ./deploy/roles.sh:/docker-entrypoint-initdb.d/roles.sh:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "yah_owner", "-d", "yah"]
+      interval: 2s
+      retries: 30
+
+  # Les migrations à chaque démarrage, sous le propriétaire de la base ; et l'administration :
+  #   docker compose run --rm admin machine add portable
+  admin:
+    build: .
+    entrypoint: ["python", "-m", "yah"]
+    command: ["migrate"]
+    environment:
+      YAH_MIGRATION_DATABASE_URL: postgresql://yah_owner:${YAH_DB_OWNER_PASSWORD}@db/yah
+      YAH_APP_ROLE: yah_app
+    depends_on:
+      db: { condition: service_healthy }
+
+  yah:
+    build: .
+    restart: unless-stopped
+    mem_limit: 1g
+    ports: ["127.0.0.1:5010:5010"]
+    env_file: .env.yah
+    environment:
+      YAH_DATABASE_URL: postgresql://yah_app:${YAH_DB_APP_PASSWORD}@db/yah
+      # Le relais de cette machine arrive par la passerelle du réseau, et par elle seule.
+      FORWARDED_ALLOW_IPS: 172.31.250.1
+    depends_on:
+      admin: { condition: service_completed_successfully }
+
+networks:
+  default:
+    ipam:
+      config: [{ subnet: 172.31.250.0/24, gateway: 172.31.250.1 }]
+
+volumes:
+  data:
