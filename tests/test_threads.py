@@ -4,8 +4,9 @@ import uuid
 
 import psycopg
 import pytest
+from fastapi.testclient import TestClient
 
-from conftest import actor, quoted, seat, sid
+from conftest import actor, make_app, quoted, seat, sid
 
 BAND = {"Yah-Channel": "bandeau"}
 INVITE = {"Yah-Channel": "invite"}
@@ -62,17 +63,17 @@ def test_nothing_to_read_at_first(crew):
     assert views(laptop, "yah cto") == {"news": [], "now": [], "later": [], "waiting": []}
 
 
-def test_a_demand_goes_from_news_to_done_and_back_to_its_author(crew):
+def test_a_demand_goes_from_its_arrival_to_done_and_back_to_its_author(crew):
     laptop, vps = crew["portable"], crew["serveur"]
     asked = start(laptop, "Yah Client", priority="P1", due="2026-12-24", ref="https://github.com/x/y/issues/1", blocking=True)
     number = asked["id"]
     assert (asked["author"], asked["to"], asked["assignee"], asked["status"], asked["queue"]) == \
-        ("yah cto", {"actor": "yah client"}, "yah client", "ouverte", None)
+        ("yah cto", {"actor": "yah client"}, "yah client", "ouverte", "now")
     assert (asked["priority"], asked["due"], asked["blocking"], asked["last"]["id"]) == ("P1", "2026-12-24", True, number)
-    assert views(vps, "yah client")["news"] == [number] and views(vps, "yah cto")["waiting"] == [number]
-    # Lue, elle reste nouvelle tant qu'elle n'est pas rangée.
+    # Elle entre dans la liste de son porteur, à un seul endroit, lue ou non.
+    assert views(vps, "yah client") == {"news": [], "now": [number], "later": [], "waiting": []} and views(vps, "yah cto")["waiting"] == [number]
     seen = call(vps, "POST", f"/threads/{number}/read", "yah client", upTo=number).json()
-    assert unread(seen) == {"yah client": 0, "yah cto": 0} and views(vps, "yah client")["news"] == [number]
+    assert unread(seen) == {"yah client": 0, "yah cto": 0}
     ranked = on(vps, number, role="yah client", method="PATCH", queue="now")
     assert ranked.status_code == 200 and ranked.json()["version"] == 2
     assert views(vps, "yah client") == {"news": [], "now": [number], "later": [], "waiting": []}
@@ -90,7 +91,60 @@ def test_a_demand_goes_from_news_to_done_and_back_to_its_author(crew):
     assert call(laptop, "POST", f"/threads/{number}/messages", text="encore").status_code == 409
     again = call(laptop, "POST", f"/threads/{number}/reopen", text="Il manque le test").json()
     assert (again["status"], again["closedAt"], again["last"]["kind"]) == ("ouverte", None, "rouverte")
-    assert views(vps, "yah client")["news"] == [number]
+    # Rouverte, elle revient dans la liste ; déjà lue une fois, son nouveau message se voit aussi en nouvelles.
+    assert (again["queue"], views(vps, "yah client")["news"], views(vps, "yah client")["now"]) == ("now", [number], [number])
+
+
+def test_an_arriving_demand_takes_its_place(crew):
+    laptop = crew["portable"]
+
+    def arrives(role="chief beta", **fields):
+        return start(laptop, "yah client", role=role, **fields)["id"]
+
+    def queue():
+        return views(laptop, "yah client")["now"]
+    # Rien n'est en cours tant que rien n'est lu : une P1 passe devant.
+    plain, pressing = arrives(), arrives(priority="P1")
+    assert queue() == [pressing, plain]
+    # La demande en cours garde la tête ; les pressantes la suivent, dans leur ordre d'arrivée ; les autres au bout.
+    assert call(laptop, "POST", f"/threads/{pressing}/read", "yah client", upTo=pressing).status_code == 200
+    blocking, second, last = arrives(blocking=True), arrives(priority="P1"), arrives(priority="P2")
+    assert queue() == [pressing, blocking, second, plain, last]
+    # Ce à quoi la personne tient reste devant une P1.
+    assert on(laptop, last, role="yah client", method="PATCH", starred=True).status_code == 200
+    third = arrives(priority="P1")
+    assert queue() == [last, pressing, blocking, second, third, plain]
+    # Passée ou rouverte, une demande arrive de la même façon.
+    passed = start(laptop, "yah cto", role="chief beta", priority="P1")["id"]
+    assert on(laptop, passed, method="PATCH", assignee="yah client").json()["queue"] == "now"
+    assert queue() == [last, pressing, blocking, second, third, passed, plain]
+    on(laptop, plain, "/close", "yah client", status="faite", result="x")
+    assert call(laptop, "POST", f"/threads/{plain}/reopen", "chief beta", text="Encore").json()["queue"] == "now"
+    assert queue()[-1] == plain
+    # Une demande jamais lue, même passée en tête, ne prend pas la place de celle qui est en cours.
+    assert on(laptop, last, role="yah client", method="PATCH", queue="later").status_code == 409
+    fresh = start(laptop, "chief beta", role="yah cto")["id"]
+    doing = start(laptop, "chief beta", role="chief beta", text=None)["id"]
+    urgent = start(laptop, "chief beta", role="yah cto", priority="P1")["id"]
+    assert views(laptop, "chief beta")["now"] == [fresh, doing, urgent]
+    # La personne n'a pas de files.
+    assert start(laptop, "personne", priority="P1")["queue"] is None
+
+
+def test_the_unsorted_demands_enter_the_list_without_a_word(crew, database, app_database):
+    laptop = crew["portable"]
+    own = [start(laptop, "yah client", role="yah client", text=None, queue="now")["id"] for _ in range(2)]
+    plain, pressing, alone = start(laptop, "yah client")["id"], start(laptop, "yah client", priority="P1")["id"], start(laptop, "chief beta")["id"]
+    asked, outside = start(laptop, "personne")["id"], start(laptop, "yah cto", text=None, owner="Sacha")["id"]
+    with psycopg.connect(database, autocommit=True) as conn:
+        conn.execute("UPDATE threads SET queue = NULL, rank = NULL WHERE id = ANY(%s)", ([plain, pressing, alone],))
+        written = conn.execute("SELECT count(*) FROM thread_messages").fetchone()
+        # Le service les prend en démarrant.
+        with TestClient(make_app(app_database)):
+            pass
+        assert conn.execute("SELECT count(*) FROM thread_messages").fetchone() == written
+        assert conn.execute("SELECT id FROM threads WHERE queue IS NULL ORDER BY id").fetchall() == [(asked,), (outside,)]
+    assert views(laptop, "yah client")["now"] == [own[0], pressing, own[1], plain] and views(laptop, "chief beta")["now"] == [alone]
 
 
 def test_what_the_person_cares_for_goes_first_and_stays(crew):
@@ -104,8 +158,8 @@ def test_what_the_person_cares_for_goes_first_and_stays(crew):
 
     def queue():
         return views(laptop, "yah client")["now"]
-    # Elle garde son rang d'avant, mais passe devant ; de « plus tard » ou des nouvelles, elle vient en « maintenant ».
-    assert star(c).json()["starred"] and queue() == [c, a, b]
+    # Elle garde son rang d'avant, mais passe devant ; de « plus tard », elle vient en « maintenant ».
+    assert star(c).json()["starred"] and queue() == [c, a, b, news]
     assert star(later).status_code == star(news, role="yah cto").status_code == 200
     assert queue() == [c, later, news, a, b] and views(laptop, "yah client")["later"] == []
     # Ranger une autre en tête la met après elles ; elles se rangent entre elles.
@@ -125,7 +179,7 @@ def test_what_the_person_cares_for_goes_first_and_stays(crew):
     assert star(start(laptop, "personne", role="yah client")["id"]).status_code == 422
     # Close, elle dit encore qu'elle y tenait.
     done = on(laptop, c, "/close", "yah client", status="faite", result="Fini").json()
-    assert done["starred"] and queue() == [news, later, a, b] and star(done["id"]).status_code == 409
+    assert done["starred"] and queue() == [news, later, a, b, pushy] and star(done["id"]).status_code == 409
 
 
 def test_only_the_carrier_closes_and_the_author_withdraws(crew):
@@ -168,11 +222,12 @@ def test_a_manager_acts_for_the_roles_under_it(crew):
     number = start(vps, "yah client", role="chief beta")["id"]
     assert on(laptop, number, role="chief beta", method="PATCH", queue="now").status_code == 403
     # Le rangement d'un manager se voit chez le porteur, pas chez l'auteur.
-    ranked = on(laptop, number, role="chief alpha", method="PATCH", queue="now").json()
+    ranked = on(laptop, number, role="chief alpha", method="PATCH", queue="later").json()
     assert unread(ranked)["yah client"] == 2 and unread(ranked)["chief beta"] == 0 and ranked["last"]["kind"] == "rangee"
+    assert views(laptop, "yah client") == {"news": [], "now": [], "later": [number], "waiting": []}
     passed = on(laptop, number, role="yah cto", method="PATCH", assignee="yah cto").json()
-    assert (passed["assignee"], passed["queue"], passed["last"]["kind"]) == ("yah cto", None, "passee")
-    assert views(laptop, "yah cto")["news"] == [number] and views(laptop, "yah client")["now"] == []
+    assert (passed["assignee"], passed["queue"], passed["last"]["kind"]) == ("yah cto", "now", "passee")
+    assert views(laptop, "yah cto")["now"] == [number] and views(laptop, "yah client")["now"] == []
     assert on(laptop, number, method="PATCH", assignee="yah client", queue="now").status_code == 422
     assert on(laptop, number, method="PATCH", assignee="inconnu").status_code == 404
     # Seul l'auteur dit qu'il est bloqué ; il change aussi la priorité.
@@ -268,7 +323,7 @@ def test_an_archived_role_gives_its_open_demands_back(crew):
     assert actor(laptop, "yah client", status="archived").status_code == 200
     found = {one["id"]: one for one in call(laptop, "GET", f"/threads?ids={asked},{own},{theirs}", "chief alpha").json()["threads"]}
     assert [(found[one]["status"], found[one]["queue"]) for one in (asked, own, theirs)] == \
-        [("abandonnee", None), ("abandonnee", None), ("ouverte", None)]
+        [("abandonnee", None), ("abandonnee", None), ("ouverte", "now")]
     assert found[asked]["messages"][-1]["text"] == "rôle archivé" and views(laptop, "yah cto")["news"] == [asked]
 
 
@@ -360,19 +415,6 @@ def test_the_relay_gives_what_changed_and_first_what_lives(crew):
     page = laptop.call("GET", "/threads?since=1&limit=1").json()
     rest = laptop.call("GET", f"/threads?since=1&limit=1&after={page['threads'][0]['seq']}").json()
     assert page["more"] and not rest["more"] and page["threads"][0]["id"] != rest["threads"][0]["id"]
-
-
-def test_closed_demands_of_a_carrier_between_two_dates(crew):
-    laptop = crew["portable"]
-    first, second = (start(laptop, "yah client")["id"] for _ in range(2))
-    for number in (first, second):
-        on(laptop, number, "/close", "yah client", status="faite", result=f"fait {number}")
-    found = call(laptop, "GET", "/threads?assignee=yah%20client", "yah client").json()["threads"]
-    assert [(one["id"], one["result"]) for one in found] == [(second, f"fait {second}"), (first, f"fait {first}")]
-    assert {one["result"] for one in call(laptop, "GET", "/threads?assignee=yah%20client", "chief beta").json()["threads"]} == {None}
-    at = found[1]["closedAt"]
-    assert [one["id"] for one in call(laptop, "GET", f"/threads?assignee=yah%20client&closedUntil={at}").json()["threads"]] == []
-    assert len(call(laptop, "GET", f"/threads?assignee=yah%20client&closedSince={at}").json()["threads"]) == 2
 
 
 def test_a_replayed_write_happens_once(crew):

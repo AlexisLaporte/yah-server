@@ -14,9 +14,17 @@ ALL = None
 AUTHOR = ("author_machine", "author_role", "author_session", "author_surface")
 
 # Par table : privilège → None (toute la table) ou les colonnes. Les clés étrangères se vérifient sous le propriétaire.
-GRANTS: dict[str, dict[str, tuple[str, ...] | None]] = {
-    # Le service lit les empreintes des jetons ; seule l'administration (sous le propriétaire) les écrit.
-    "machines": {"SELECT": ALL},
+Rights = dict[str, dict[str, tuple[str, ...] | None]]
+GRANTS: Rights = {
+    # Le service lit les empreintes des jetons durables ; seule l'administration (sous le propriétaire) les écrit. Lui n'ajoute
+    # qu'une machine sans jeton, dont la personne vient d'approuver la clé.
+    "machines": {"SELECT": ALL, "INSERT": ("name",)},
+    "machine_enrolments": {"SELECT": ALL, "INSERT": ("machine", "public_key", "code_sha256", "address", "expires_at"), "DELETE": ALL},
+    "machine_keys": {"SELECT": ALL, "INSERT": ("machine", "public_key", "approved_by"), "UPDATE": ("last_at", "pinned", "revoked_at")},
+    "machine_tokens": {"SELECT": ALL, "INSERT": ("token_sha256", "key_id", "expires_at"), "UPDATE": ("expires_at",), "DELETE": ALL},
+    "machine_assertions": {"SELECT": ALL, "INSERT": ("key_id", "jti", "expires_at"), "DELETE": ALL},
+    "machine_networks": {"SELECT": ALL, "INSERT": ("key_id", "network"), "UPDATE": ("last_at",)},
+    "machine_alerts": {"SELECT": ALL, "INSERT": ("key_id", "kind", "network"), "UPDATE": ("closed_at",)},
     # En ajout seul : ni version réécrite, ni effacement ; le numéro et l'heure ne se choisissent pas.
     "documents": {"SELECT": ALL, "INSERT": (
         "group_name", "kind", "name", "name_key", "version", "body", "deleted",
@@ -24,10 +32,18 @@ GRANTS: dict[str, dict[str, tuple[str, ...] | None]] = {
     )},
     # Les groupes réservés à une machine : seule l'administration (sous le propriétaire) les écrit.
     "group_reservations": {"SELECT": ALL},
+    "role_departures": {"SELECT": ALL, "INSERT": ("role_key", "machine", "sid"), "UPDATE": ("machine", "sid", "at")},
     "session_snapshots": {"SELECT": ALL, "INSERT": ("machine", "sessions", "mod"),
                           "UPDATE": ("sessions", "mod", "seq", "published_at")},
     # La pause : une seule ligne, jamais créée ni effacée par le service.
     "delivery": {"SELECT": ALL, "UPDATE": ("paused_at", "paused_by")},
+    # Les réglages de la personne, en ajout seul.
+    "preferences": {"SELECT": ALL, "INSERT": ("version", "rules", *AUTHOR)},
+    # Les choses à faire entre personnes ; rien ne s'efface.
+    "todos": {"SELECT": ALL, "INSERT": ("title", "author", "assignee", "due", "status"),
+              "UPDATE": ("assignee", "due", "status", "thread_id", "closed_at")},
+    "todo_messages": {"SELECT": ALL, "INSERT": ("todo_id", "author", "kind", "text")},
+    "todo_reads": {"SELECT": ALL, "INSERT": ("todo_id", "person", "message_id"), "UPDATE": ("message_id",)},
     # Les réponses déjà rendues aux écritures rejouables, 7 jours.
     "idempotency_keys": {"SELECT": ALL, "INSERT": ("machine", "key", "request_hash", "response"), "DELETE": ALL},
     # Les connexions ouvertes par mot de passe : ouvertes, et retirées à la déconnexion.
@@ -36,22 +52,24 @@ GRANTS: dict[str, dict[str, tuple[str, ...] | None]] = {
     "push_subscriptions": {"SELECT": ALL, "DELETE": ALL, "INSERT": ("endpoint", "p256dh", "auth", "person", "label"),
                            "UPDATE": ("p256dh", "auth", "person", "label", "last_sent_at", "last_error")},
     # Les groupes et les acteurs : l'état en vigueur, jamais effacé, et l'historique en ajout seul.
-    # Un rôle garde son nom et son genre ; le service ne crée pas de personne.
+    # Un rôle garde son identifiant et son genre ; le service ne crée pas de personne.
     "projects": {"SELECT": ALL, "INSERT": ("name", "status", "folder", "version", *AUTHOR),
                  "UPDATE": ("status", "folder", "version", "seq", "at", *AUTHOR)},
     "project_history": {"SELECT": ALL, "INSERT": ("name", "version", "status", "folder", *AUTHOR)},
     "actors": {"SELECT": ALL, "INSERT": ("name_key", "name", "group_name", "manager_key", "rank", "status", "version",
                                          *AUTHOR),
-               "UPDATE": ("group_name", "manager_key", "rank", "status", "version", "seq", "at", *AUTHOR)},
-    "actor_history": {"SELECT": ALL, "INSERT": ("name_key", "version", "group_name", "manager_key", "rank", "status",
+               "UPDATE": ("name", "group_name", "manager_key", "rank", "status", "version", "seq", "at", *AUTHOR)},
+    # Les noms d'un rôle renommé, en ajout seul : un ancien nom mène toujours à lui.
+    "actor_names": {"SELECT": ALL, "INSERT": ("name_key", "actor_key", "name")},
+    "actor_history": {"SELECT": ALL, "INSERT": ("name_key", "label", "version", "group_name", "manager_key", "rank", "status",
                                                 *AUTHOR)},
     # Les fils : l'auteur, le destinataire et le sujet ne changent pas ; les messages sont en ajout seul.
     "threads": {"SELECT": ALL, "INSERT": (
         "id", "kind", "author_key", "channel", "dest_kind", "dest_key", "dest_group", "assignee_key", "subject", "status",
-        "queue", "rank", "priority", "blocking", "due", "reminders", "ref", "owner", "options", "about",
+        "queue", "rank", "priority", "blocking", "due", "reminders", "ref", "owner", "options", "about", "part_of", "starts_after", "waiting_for",
     ), "UPDATE": (
         "seq", "version", "assignee_key", "status", "queue", "rank", "starred", "priority", "blocking", "due", "reminders",
-        "ref", "owner", "changed_at", "closed_at",
+        "ref", "owner", "changed_at", "closed_at", "part_of", "starts_after", "waiting_for", "recalled_on",
     )},
     "thread_messages": {"SELECT": ALL, "INSERT": (
         "id", "thread_id", "kind", "author_key", "channel", "machine", "session", "text", "choice", "detail")},
@@ -94,20 +112,20 @@ def rows(conn, sql: str, params=None) -> list[dict]:
     return conn.cursor(row_factory=dict_row).execute(sql, params).fetchall()
 
 
-def expected() -> set[tuple[str, str, str | None]]:
+def expected(tables: Rights = GRANTS, sequences: dict = SEQUENCES) -> set[tuple[str, str, str | None]]:
     out = set()
-    for table, privileges in GRANTS.items():
+    for table, privileges in tables.items():
         for privilege, columns in privileges.items():
             out |= {(table, privilege, None)} if columns is ALL else {(table, privilege, c) for c in columns}
-    for sequence, privileges in SEQUENCES.items():
+    for sequence, privileges in sequences.items():
         out |= {(sequence, privilege, None) for privilege in privileges}
     return out
 
 
-def check(conn, app: str) -> tuple[set, set]:
-    """(manquants, en trop) : les droits du rôle `app` comparés à `GRANTS`."""
+def check(conn, app: str, tables: Rights = GRANTS, sequences: dict = SEQUENCES) -> tuple[set, set]:
+    """(manquants, en trop) : les droits du rôle `app` comparés à ceux déclarés."""
     actual = {(r["name"], r["privilege"], r["column_name"]) for r in rows(conn, ACTUAL, {"app": app})}
-    want = expected()
+    want = expected(tables, sequences)
     return want - actual, actual - want
 
 
@@ -137,17 +155,17 @@ def quote(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
-def apply(conn, app: str) -> None:
-    """Sous le propriétaire, dans la transaction des migrations : tout retirer au rôle, puis accorder `GRANTS`."""
+def apply(conn, app: str, declared: Rights = GRANTS, sequences: dict = SEQUENCES) -> None:
+    """Sous le propriétaire, dans la transaction des migrations : tout retirer au rôle, puis accorder ce qui est déclaré."""
     if not rows(conn, "SELECT 1 FROM pg_roles WHERE rolname = %s", (app,)):
         raise RuntimeError(f"le rôle applicatif « {app} » n'existe pas (YAH_APP_ROLE)")
     tables = {r["relname"] for r in rows(conn, f"""
         SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname = 'public' AND c.relkind IN {RELKINDS}""")}
-    if tables != set(GRANTS):
+    if tables != set(declared):
         raise RuntimeError(
-            "yah/grants.py ne décrit pas le schéma : tables sans droits déclarés "
-            f"{sorted(tables - set(GRANTS))}, tables déclarées absentes {sorted(set(GRANTS) - tables)}"
+            "les droits déclarés ne décrivent pas le schéma : tables sans droits déclarés "
+            f"{sorted(tables - set(declared))}, tables déclarées absentes {sorted(set(declared) - tables)}"
         )
     role = quote(app)
     statements = [
@@ -158,11 +176,11 @@ def apply(conn, app: str) -> None:
         f"ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM {role}",
         f"ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM {role}",
     ]
-    for table, privileges in GRANTS.items():
+    for table, privileges in declared.items():
         for privilege, columns in privileges.items():
             target = privilege if columns is ALL else f"{privilege} ({', '.join(map(quote, columns))})"
             statements.append(f"GRANT {target} ON {quote(table)} TO {role}")
-    for sequence, privileges in SEQUENCES.items():
+    for sequence, privileges in sequences.items():
         statements.append(f"GRANT {', '.join(privileges)} ON SEQUENCE {quote(sequence)} TO {role}")
     for statement in statements:
         conn.execute(statement)

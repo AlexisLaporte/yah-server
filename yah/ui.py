@@ -1,8 +1,8 @@
 """Le gabarit des pages de la personne (équipe, boîte, fiches) et le rendu des fiches (routes/edit.py).
 
 Aucune donnée n'y entre sans être échappée, aucun script (la politique de contenu n'en admet pas).
-Le style est neutre, à plat, un seul accent, clair et sombre par prefers-color-scheme ; noms, signes et couleurs : lexique
-du README.
+Le style est neutre, à plat, un seul accent, clair et sombre par prefers-color-scheme ; noms, signes et couleurs :
+docs/lexique.md.
 """
 import html
 import time
@@ -64,7 +64,7 @@ h1 { margin: 0; font-size: 28px; line-height: 1.15; letter-spacing: -.03em; font
 .items > li { border-top: 1px solid var(--hair); } .items > li:first-child { border-top: 0; }
 .line { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; }
 .demand { border-left: 3px solid transparent; padding-left: 10px; } .demand.fail { border-left-color: var(--fail-dot); }
-.demand.wait { border-left-color: var(--review-dot); } .stalled { color: var(--ink); font-weight: 600; }
+.demand.wait { border-left-color: var(--review-dot); }
 .star { border: 0; background: none; padding: 4px 6px; font: inherit; font-size: 16px; line-height: 1; color: var(--mute); cursor: pointer; }
 .star:hover, .star.on { color: var(--ink); }
 .msg { display: flex; gap: 12px; padding: 12px 8px; margin: 0 -8px; border-radius: 8px; color: var(--ink); }
@@ -103,7 +103,7 @@ mark { background: color-mix(in srgb, var(--review-dot) 35%, transparent); color
   main { padding: 20px 16px 32px; gap: 24px; } h1 { font-size: 24px; } }
 """
 
-PAGES = (("equipe", "Équipe", "/equipe"), ("taches", "Tâches", "/taches"), ("historique", "Historique", "/historique"), ("boite", "Boîte", "/boite"))
+PAGES = (("a-faire", "À faire", "/a-faire"), ("equipe", "Équipe", "/equipe"), ("taches", "Tâches", "/taches"), ("historique", "Historique", "/historique"), ("boite", "Boîte", "/boite"))
 
 
 def esc(value: object) -> str:
@@ -289,8 +289,9 @@ def text_page(person, group: str, kind: str, name: str, shown: dict | None, hist
     side = (f'<aside><h2 class="label">Historique</h2><ul class="history">{versions}</ul></aside>' if history
             else '<aside><h2 class="label">Historique</h2><p class="small muted">Aucune version.</p></aside>')
     of_role = f' › <a href="{esc(role_link(name))}">{esc(name)}</a>' if kind == "role" else ""
+    tasks = f'<a style="font-weight: 600" href="{esc(role_link(name))}">Ses tâches, et lui écrire ›</a>' if kind == "role" else ""
     page = (f'<nav class="crumbs" aria-label="Fil d\'Ariane"><a href="/equipe">Équipe</a> › '
             f'<a href="{esc(project_link(group))}">{esc(group_label(group))}</a>{of_role} › {"Fiche" if kind == "role" else esc(title)}</nav>'
-            f'<div><h1>{esc(heading)}</h1><p class="lead small">{meta}</p></div>{note}'
+            f'<div><h1>{esc(heading)}</h1><p class="lead small">{meta}</p>{tasks}</div>{note}'
             f'<div class="split"><div class="main">{editor}</div>{side}</div>')
     return shell(f"{title} · yah", person, page, "equipe")

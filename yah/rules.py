@@ -13,7 +13,7 @@ MAX_TEXT_BYTES = 256 * 1024
 # (un texte de groupe a déjà dépassé 70 000 caractères). Le brief réunit
 # l'ancienne description et la fiche du groupe, et reprend le plafond de celle-ci.
 MAX_CHARS = {"brief": 16000, "chantier": 8000, "role": 8000}
-MAX_SESSIONS = 200
+MAX_SESSIONS = 1000
 SID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 MACHINE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$")
 # « _ » : le groupe réservé des rôles transverses, qui n'a que des fiches de rôle.

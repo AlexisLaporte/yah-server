@@ -7,28 +7,30 @@ from .auth import Author
 from .routes.versions import check_group
 from .rules import TRANSVERSE, is_short, key, ms
 
-# Le verrou de l'organigramme : acteurs et groupes s'écrivent un à la fois.
-CHART = "organigramme"
 LABELS = {"brief": "brief", "chantier": "en cours"}
 
 DOCUMENT_COLUMNS = """group_name, kind, name, name_key, version, seq, body, deleted,
                       author_machine, author_role, author_session, at"""
-LIVE = """SELECT * FROM (SELECT DISTINCT ON (group_name, kind, name_key) * FROM documents
+# Une fiche se lit sous le nom actuel de son rôle, quel que soit celui sous lequel elle a été écrite.
+DOCUMENTS = """(SELECT d.group_name, d.kind, coalesce(a.name, d.name) AS name, d.name_key, d.version, d.seq, d.body, d.deleted,
+                       d.author_machine, d.author_role, d.author_session, d.at
+                FROM documents d LEFT JOIN actors a ON d.kind = 'role' AND a.name_key = d.name_key) documents"""
+LIVE = f"""SELECT * FROM (SELECT DISTINCT ON (group_name, kind, name_key) * FROM {DOCUMENTS}
                         ORDER BY group_name, kind, name_key, version DESC) last"""
 
 
 class Text:
     """Un texte : (groupe, genre, nom). Le nom est vide pour les textes du groupe lui-même, le
-    rôle pour une fiche de rôle (clé : minuscules, NFC)."""
+    rôle pour une fiche de rôle, dont `role_key` est l'identifiant (à défaut, la clé du nom ; texts.resolve)."""
 
-    def __init__(self, group: str, kind: str, name: str = ""):
+    def __init__(self, group: str, kind: str, name: str = "", role_key: str | None = None):
         check_group(group)
         if group == TRANSVERSE and kind != "role":
             raise HTTPException(404, f"le groupe « {TRANSVERSE} » (rôles transverses) n'a que des fiches de rôle")
         if kind == "role" and not is_short(name):
             raise HTTPException(404, "nom de rôle invalide : 80 caractères au plus, lettres, chiffres, espace et « _.@- »")
         self.group, self.kind, self.name = group, kind, name
-        self.name_key = key(name) if kind == "role" else name
+        self.name_key = (role_key or key(name)) if kind == "role" else name
 
     @property
     def label(self) -> str:
@@ -42,7 +44,7 @@ class Text:
 
     def latest(self, conn) -> dict | None:
         return conn.execute(
-            """SELECT * FROM documents WHERE group_name = %s AND kind = %s AND name_key = %s
+            f"""SELECT * FROM {DOCUMENTS} WHERE group_name = %s AND kind = %s AND name_key = %s
                ORDER BY version DESC LIMIT 1""",
             (self.group, self.kind, self.name_key),
         ).fetchone()
@@ -51,13 +53,6 @@ class Text:
         """La version en vigueur, None si le texte n'existe pas ou plus."""
         row = self.latest(conn)
         return None if row is None or row["deleted"] else row
-
-
-def lock(conn, *names: str) -> None:
-    """Prend ces verrous jusqu'à la fin de la transaction, dans un ordre fixe (l'organigramme d'abord) :
-    deux écritures croisées ne s'attendent pas l'une l'autre."""
-    for name in sorted(set(names), key=lambda one: (one != CHART, one)):
-        conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (name,))
 
 
 def append(conn, text: Text, body: str | None, author: Author) -> dict:

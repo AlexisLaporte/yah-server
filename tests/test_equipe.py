@@ -1,5 +1,5 @@
 """L'équipe dans le navigateur, page d'accueil : projets, rôles, où ils tournent, ce qui attend la
-personne, ce qu'on peut reprendre (lexique du README)."""
+personne, ce qu'on peut reprendre (docs/lexique.md)."""
 from conftest import assertion
 from test_sessions import now, publish, session
 from test_team import card
@@ -10,7 +10,7 @@ def as_person():
     return {"Cf-Access-Jwt-Assertion": assertion(email="camille@exemple.fr", sub="u-1")}
 
 
-def test_the_team_page_shows_roles_where_they_run_and_what_waits(app_client, machines):
+def test_the_team_shows_roles_where_they_run_and_what_waits(app_client, machines):
     vps, portable = machines["serveur"], machines["portable"]
     card(vps, "yah cto")
     card(vps, "atelier coo", group="atelier")
@@ -21,21 +21,20 @@ def test_the_team_page_shows_roles_where_they_run_and_what_waits(app_client, mac
     card(vps, "atelier dev", group="atelier")
     start(vps, "atelier dev", role="atelier dev", text=None, subject="Refondre <b>x</b>")
     start(vps, "personne", role="yah cto")
-    page = app_client.get("/equipe", headers=as_person())
-    assert page.status_code == 200
-    text = page.text
-    assert "au travail" in text and "1 demande pour toi" in text and 'href="/boite/' in text
-    assert '<span class="count">1</span>' in text
+    team = app_client.get("/api/team", headers=as_person()).json()
+    assert [(one["subject"], one["isAsked"]) for one in team["awaiting"]] == [("Sujet", True)]
     # Les projets par ce qui presse : harness (une demande) avant atelier (rien n'attend).
-    assert text.index('href="/projet/harness"') < text.index('href="/projet/atelier"')
-    # Un rôle ouvert dans un projet que yah ne tient pas reste visible, avec ce qu'il fait.
-    assert "Hors projet" in text and "jardin coo" in text and "attend ta réponse" in text
+    assert [one["name"] for one in team["projects"]][:2] == ["harness", "atelier"]
+    states = {role["name"]: (role["state"], role["asks"]) for one in team["projects"] for role in one["roles"]}
+    assert states["yah cto"] == ("working", 1) and states["atelier coo"] == ("closed", 0)
+    # Un rôle ouvert dans un projet que yah ne tient pas reste visible.
+    assert [(one["name"], one["state"], one["isKnown"]) for one in team["strays"]] == [("jardin coo", "waiting", False)]
     inside = app_client.get("/projet/harness", headers=as_person()).text
     assert "affichée sur portable" in inside and "tmux attach -t &#x27;yah cto&#x27;" in inside
     closed = app_client.get("/projet/atelier", headers=as_person()).text
     assert "<b>x</b>" not in closed and "Refondre &lt;b&gt;x&lt;/b&gt;" in closed
     assert "claude --resume" in closed and "/data/missions/atelier" in closed
-    assert app_client.get("/equipe").status_code == 401
+    assert app_client.get("/equipe").status_code == 401 and app_client.get("/api/team").status_code == 401
 
 
 def test_old_addresses_lead_to_the_team(app_client):
@@ -79,6 +78,6 @@ def test_every_demand_shows_its_number(app_client, machines):
     def shown(one):
         return f'title="n° {one}">n° {str(one)[-3:]}</span>'
 
-    for page, one in (("/equipe", asked), ("/projet/harness", ours), ("/role/yah%20cto", ours), (f"/demande/{ours}", ours),
+    for page, one in (("/projet/harness", ours), ("/role/yah%20cto", ours), (f"/demande/{ours}", ours),
                       ("/boite", asked), (f"/boite/{asked}", asked)):
         assert shown(one) in app_client.get(page, headers=as_person()).text, page

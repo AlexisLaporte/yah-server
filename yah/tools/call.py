@@ -13,7 +13,7 @@ from fastapi import HTTPException
 
 from .. import actors, gestures, threads
 from ..auth import Author
-from ..rules import Refused, is_line, key
+from ..rules import Refused, is_line
 from .words import SUBJECT_MAX, clip, named
 
 ABOUT = re.compile(r"[a-z0-9][a-z0-9.-]{0,39}")
@@ -137,7 +137,7 @@ class Call:
     def report(self, name: str, what: str) -> dict:
         """Un rôle sous celui de la session, directement ou non : elle lit ou range ses demandes en manager."""
         wanted = name.strip()
-        row = self.chart.roles.get(key(wanted))
+        row = self.chart.named(wanted)
         need(row, f"{what} : « {wanted} » n'est pas un rôle actif (outil role, search, pour le trouver).")
         need(self.chart.is_above(self.me_key, row["name_key"]),
              f"{what} : « {row['name']} » n'est pas sous « {self.role} » dans l'organigramme.")
@@ -234,6 +234,17 @@ def _owner(raw: object) -> str | None:
     return found or None
 
 
+def _waiting_for(raw: object) -> str:
+    found = str(raw or "").strip()
+    need(len(found) >= 10 and is_line(found, 200), "waiting_for : ce qu'elle attend, en une ligne de 10 à 200 caractères.")
+    return found
+
+
+def step_fields(call: Call, given: dict) -> dict:
+    """part_of et starts_after, parmi ceux qui sont donnés ; 0 retire (None)."""
+    return {name: None if whole(given[name]) == 0 else call.number(given[name], name) for name in ("part_of", "starts_after") if name in given}
+
+
 def _about(raw: object) -> str:
     need(isinstance(raw, str) and ABOUT.fullmatch(raw),
          "about : une clé courte et stable du sujet (minuscules, chiffres, « . » et « - », 40 au plus).")
@@ -242,5 +253,5 @@ def _about(raw: object) -> str:
 
 PARSERS: dict[str, Callable[[object], object]] = {
     "priority": _priority, "due": lambda raw: None if raw in ("", None) else day(raw, "due"), "reminders": _reminders,
-    "ref": _ref, "owner": _owner, "about": _about,
+    "ref": _ref, "waiting_for": _waiting_for, "owner": _owner, "about": _about,
 }

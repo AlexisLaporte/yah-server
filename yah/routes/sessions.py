@@ -12,6 +12,8 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ..auth import machine_of
+from .. import departures
+from ..names import Names
 from ..rules import GROUP, MACHINE, MAX_SESSIONS, SID, is_line, is_short, ms
 
 router = APIRouter()
@@ -74,6 +76,8 @@ class Session(BaseModel):
     terminal: Tmux | Kitty | None = Field(default=None, discriminator="kind")
     link: str | None = Field(default=None, pattern=CLAUDE_LINK)
     cwd: str | None = None
+    # Faux : fermée, et sa conversation n'est plus sur le disque de sa machine. Absent : elle se reprend.
+    resumable: bool | None = None
     # La version du mod que la session a chargée : plus ancienne que celle du disque (Snapshot.mod)
     # tant qu'elle n'a pas rechargé. Absente : inconnue.
     mod: str | None = Field(default=None, pattern=MOD_VERSION)
@@ -135,7 +139,7 @@ def snapshots(conn, machine: str | None = None) -> list[dict]:
     rows = conn.execute(
         "SELECT * FROM session_snapshots WHERE %s::text IS NULL OR machine = %s ORDER BY machine", (machine, machine)
     ).fetchall()
-    now = int(time.time() * 1000)
+    now, known = int(time.time() * 1000), Names(conn)
     return [
         {
             "machine": row["machine"],
@@ -143,7 +147,7 @@ def snapshots(conn, machine: str | None = None) -> list[dict]:
             "published_at": ms(row["published_at"]),
             "stale": now - ms(row["published_at"]) >= STALE_MS,
             "mod": row["mod"],
-            "sessions": [{**one, "open": is_open(one, ms(row["published_at"]), now)} for one in row["sessions"]],
+            "sessions": [{**one, "role": one.get("role") and known.current(one["role"]), "open": is_open(one, ms(row["published_at"]), now)} for one in row["sessions"]],
         }
         for row in rows
     ]
@@ -168,12 +172,15 @@ def publish(machine: str, snapshot: Snapshot, request: Request, me: str = Depend
                WHERE machine <> %s AND one->>'sid' = ANY(%s) LIMIT 1""", (me, sids)).fetchone()
         if taken:
             raise HTTPException(409, f"la session {taken['sid']} est publiée par la machine « {taken['machine']} »")
+        sessions = [one.model_dump() for one in snapshot.sessions]
+        last = conn.execute("SELECT sessions FROM session_snapshots WHERE machine = %s FOR UPDATE", (me,)).fetchone()
+        departures.note(conn, me, last["sessions"] if last else [], sessions)
         row = conn.execute(
             """INSERT INTO session_snapshots (machine, sessions, mod) VALUES (%s, %s, %s)
                ON CONFLICT (machine) DO UPDATE SET sessions = excluded.sessions, mod = excluded.mod,
                    seq = nextval('yah_seq'), published_at = now()
                RETURNING seq""",
-            (me, Jsonb([one.model_dump() for one in snapshot.sessions]), snapshot.mod),
+            (me, Jsonb(sessions), snapshot.mod),
         ).fetchone()
     request.app.state.marks.bump("sessions", row["seq"])
     return {"seq": row["seq"], "sessions": len(sids)}
@@ -187,5 +194,5 @@ def read(request: Request, since: int = 0, _: str = Depends(machine_of)):
     if since >= mark:
         return Response(status_code=304)
     with request.app.state.pool.connection() as conn:
-        machines = snapshots(conn)
-    return {"seq": max([mark, *(one["seq"] for one in machines)]), "machines": machines}
+        machines, left = snapshots(conn), departures.listed(conn)
+    return {"seq": max([mark, *(one["seq"] for one in machines)]), "machines": machines, "departures": left}

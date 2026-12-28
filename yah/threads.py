@@ -16,15 +16,24 @@ from .rules import PERSON, ms
 # Ce qui compte comme non lu par `r.actor_key` dans le fil `t` : ce qu'un autre a écrit après son
 # dernier message lu. Un rangement ne regarde que le porteur ; et la personne, d'une demande qu'elle a
 # tapée à l'invite, a déjà lu la réponse à l'écran : seul un message l'atteint, pas une clôture.
+# Une étape finie par son porteur ne s'annonce pas : l'ensemble la montre (steps.py) ; sauf si elle bloquait quelqu'un.
 # Une question qu'on lui retire sans qu'elle y ait écrit n'a plus rien à lui dire.
 UNREAD = f"""m.thread_id = t.id AND m.id > r.message_id AND m.author_key IS DISTINCT FROM r.actor_key
             AND (m.kind <> 'rangee' OR r.actor_key = t.assignee_key)
+            AND (m.kind <> 'faite' OR t.part_of IS NULL OR t.blocking OR m.author_key IS DISTINCT FROM t.assignee_key)
             AND (m.kind = 'message' OR t.channel <> 'invite' OR r.actor_key IS DISTINCT FROM t.author_key)
             AND (r.actor_key = '{PERSON}' AND t.assignee_key = '{PERSON}' AND t.status = 'abandonnee'
                      AND NOT EXISTS (SELECT 1 FROM thread_messages said
                                      WHERE said.thread_id = t.id AND said.author_key = '{PERSON}')) IS NOT TRUE"""
-# Une demande que son porteur n'a pas encore rangée.
-UNSORTED = "t.status = 'ouverte' AND t.queue IS NULL AND t.owner IS NULL"
+# La boîte de la personne : elle n'a pas de files, ses demandes ouvertes y restent jusqu'à sa réponse.
+BOXED = f"t.status = 'ouverte' AND t.assignee_key = '{PERSON}'"
+# Une demande que son porteur n'a encore jamais lue.
+UNOPENED = """EXISTS (SELECT 1 FROM thread_reads carrier WHERE carrier.thread_id = t.id AND carrier.actor_key = t.assignee_key
+                              AND carrier.message_id < t.id)"""
+# Dans une file et jamais lue : son porteur l'y voit « à lire », et pas une seconde fois en nouvelles.
+ARRIVED = f"(t.queue IS NOT NULL AND {UNOPENED})"
+# Ce qu'un auteur attend d'un autre. Une étape n'y est pas : elle se suit dans son ensemble ; sauf si elle le bloque.
+AWAITED = "(part_of IS NULL OR blocking)"
 NAMES = """LEFT JOIN actors author ON author.name_key = t.author_key
          LEFT JOIN actors dest ON dest.name_key = t.dest_key
          LEFT JOIN actors assignee ON assignee.name_key = t.assignee_key"""
@@ -37,7 +46,15 @@ HEADERS = f"""
            (SELECT jsonb_agg(jsonb_build_object('actor', a.name, 'upTo', r.message_id, 'unread',
                                                 (SELECT count(*) FROM thread_messages m WHERE {UNREAD}))
                              ORDER BY r.actor_key)
-            FROM thread_reads r JOIN actors a ON a.name_key = r.actor_key WHERE r.thread_id = t.id) AS readers
+            FROM thread_reads r JOIN actors a ON a.name_key = r.actor_key WHERE r.thread_id = t.id) AS readers,
+           (SELECT jsonb_build_object('id', w.id, 'subject', w.subject, 'assignee', a.name)
+            FROM threads w JOIN actors a ON a.name_key = w.assignee_key WHERE w.id = t.part_of) AS whole,
+           (SELECT jsonb_agg(jsonb_build_object('id', s.id, 'subject', s.subject, 'assignee', a.name, 'status', s.status, 'queue', s.queue,
+                                                'startsAfter', s.starts_after, 'blocking', s.blocking, 'due', s.due,
+                                                'isToRead', s.status = 'ouverte' AND s.starts_after IS NULL AND EXISTS (
+                                                    SELECT 1 FROM thread_reads c WHERE c.thread_id = s.id AND c.actor_key = s.assignee_key
+                                                                                   AND c.message_id < s.id)) ORDER BY s.id)
+            FROM threads s JOIN actors a ON a.name_key = s.assignee_key WHERE s.part_of = t.id) AS steps
     FROM threads t {NAMES}"""
 # L'ordre d'une file : ce à quoi la personne tient, puis le rang.
 IN_QUEUE = "starred DESC, rank, id"
@@ -65,11 +82,12 @@ def header(row: dict) -> dict:
         "priority": row["priority"], "blocking": row["blocking"], "due": day_of(row["due"]),
         "reminders": [day_of(one) for one in row["reminders"]], "returnsOn": day_of(agenda.returns_on(row)),
         "urgency": agenda.urgency(row),
-        "ref": row["ref"], "owner": row["owner"], "options": row["options"], "about": row["about"],
+        "ref": row["ref"], "waitingFor": row["waiting_for"] if row["queue"] == "later" else None, "owner": row["owner"], "options": row["options"], "about": row["about"],
         "task": None if row["task_id"] is None else {"role": row["task_role"], "id": row["task_id"]},
         "at": ms(row["created_at"]), "changedAt": ms(row["changed_at"]),
         "closedAt": None if row["closed_at"] is None else ms(row["closed_at"]),
         "last": row["last"], "readers": row["readers"] or [],
+        "partOf": row["whole"], "startsAfter": row["starts_after"], "steps": row["steps"] or [],
     }
 
 
@@ -108,9 +126,11 @@ def messages(conn, thread_ids: list[int]) -> dict[int, list[dict]]:
 
 
 def whole(conn, rows: list[dict]) -> list[dict]:
-    """Ces fils avec leurs messages."""
+    """Ces fils avec leurs messages, et le résultat de leurs étapes closes."""
     bodies = messages(conn, [row["id"] for row in rows])
-    return [{**header(row), "messages": bodies[row["id"]]} for row in rows]
+    found = [{**header(row), "messages": bodies[row["id"]]} for row in rows]
+    said = results(conn, [step["id"] for one_ in found for step in one_["steps"]])
+    return [{**one_, "steps": [{**step, "result": None if step["status"] == "ouverte" else said.get(step["id"])} for step in one_["steps"]]} for one_ in found]
 
 
 def participants(conn, thread_ids: list[int]) -> dict[int, set[str]]:
@@ -138,15 +158,26 @@ def is_for_person(row: dict) -> bool:
     return row["assignee_key"] == PERSON or row["dest_key"] == PERSON
 
 
+def is_unopened(one: dict) -> bool:
+    """Le porteur de cet en-tête ne l'a encore jamais lu."""
+    return any(reader["actor"] == one["assignee"] and reader["upTo"] < one["id"] for reader in one["readers"])
+
+
+def current(now: list[dict]) -> dict | None:
+    """La demande en cours parmi ces en-têtes de « maintenant » : la première que son porteur a lue."""
+    return next((one for one in now if not is_unopened(one)), None)
+
+
 def views(conn, actor_key: str) -> dict:
-    """Les quatre vues d'un acteur, sans les corps. Un message non lu sur une demande déjà rangée la
-    montre aussi dans les nouvelles, sans la sortir de sa file."""
-    news = select(conn, f"""(t.assignee_key = %s AND {UNSORTED})
-                            OR EXISTS (SELECT 1 FROM thread_reads r, thread_messages m
-                                       WHERE r.thread_id = t.id AND r.actor_key = %s AND {UNREAD})""",
-                  (actor_key, actor_key), "t.id")
+    """Les quatre vues d'un acteur, sans les corps. Un message non lu sur une demande déjà lue la montre
+    aussi dans les nouvelles, sans la sortir de sa file ; jamais lue, elle n'est que dans sa file."""
+    news = select(conn, f"""(t.assignee_key = %s AND {BOXED})
+                            OR (EXISTS (SELECT 1 FROM thread_reads r, thread_messages m
+                                        WHERE r.thread_id = t.id AND r.actor_key = %s AND {UNREAD})
+                                AND NOT (t.assignee_key IS NOT DISTINCT FROM %s AND {ARRIVED}))""",
+                  (actor_key, actor_key, actor_key), "t.id")
     mine = select(conn, "t.assignee_key = %s AND t.queue IS NOT NULL", (actor_key,), IN_QUEUE)
-    waiting = select(conn, """t.status = 'ouverte' AND ((t.author_key = %s AND t.assignee_key <> %s)
+    waiting = select(conn, f"""t.status = 'ouverte' AND ((t.author_key = %s AND t.assignee_key <> %s AND {AWAITED})
                                                        OR (t.assignee_key = %s AND t.owner IS NOT NULL))""",
                      (actor_key, actor_key, actor_key), "t.id")
     return {"news": [header(row) for row in news],
@@ -179,15 +210,17 @@ NOTHING = {"now": None, "urgent": {"count": 0, "first": None}}
 
 
 def in_hand(conn) -> dict[str, dict]:
-    """Par rôle : sa demande en cours (`now`), et combien sont à faire d'abord, avec la plus pressante (`urgent`)."""
+    """Par rôle : sa demande en cours (`now` : la première de « maintenant » qu'il a lue), et combien sont à faire
+    d'abord, avec la plus pressante (`urgent`)."""
     carried: dict[str, list[dict]] = {}
-    for row in conn.execute(f"""SELECT * FROM threads WHERE status = 'ouverte' AND assignee_key <> %s
+    for row in conn.execute(f"""SELECT t.*, {UNOPENED} AS unopened FROM threads t WHERE status = 'ouverte' AND assignee_key <> %s
                                 ORDER BY (queue = 'now') IS TRUE DESC, {IN_QUEUE}""", (PERSON,)).fetchall():
         carried.setdefault(row["assignee_key"], []).append(row)
     found = {}
     for actor_key, rows in carried.items():
         pressing = sorted((row for row in rows if agenda.urgency(row) == "high"), key=agenda.weight)
-        found[actor_key] = {"now": brief(rows[0]) if rows[0]["queue"] == "now" else None,
+        doing = next((row for row in rows if row["queue"] == "now" and not row["unopened"]), None)
+        found[actor_key] = {"now": brief(doing) if doing else None,
                             "urgent": {"count": len(pressing), "first": brief(pressing[0]) if pressing else None}}
     return found
 
@@ -203,11 +236,12 @@ def tally(conn) -> dict[str | None, dict]:
     rows = conn.execute(f"""
         WITH live AS (SELECT * FROM threads WHERE status = 'ouverte'),
         places (actor, place, id) AS (
-            SELECT t.assignee_key, 'news', t.id FROM live t WHERE {UNSORTED}
+            SELECT t.assignee_key, 'news', t.id FROM live t WHERE {BOXED}
             UNION SELECT r.actor_key, 'news', t.id FROM thread_reads r JOIN threads t ON t.id = r.thread_id
                   WHERE EXISTS (SELECT 1 FROM thread_messages m WHERE {UNREAD})
+                        AND NOT (t.assignee_key IS NOT DISTINCT FROM r.actor_key AND {ARRIVED})
             UNION SELECT assignee_key, queue, id FROM live WHERE queue IS NOT NULL
-            UNION SELECT author_key, 'waiting', id FROM live WHERE author_key <> assignee_key
+            UNION SELECT author_key, 'waiting', id FROM live WHERE author_key <> assignee_key AND {AWAITED}
             UNION SELECT assignee_key, 'waiting', id FROM live WHERE owner IS NOT NULL
             UNION SELECT author_key, 'held', id FROM live WHERE author_key <> assignee_key AND blocking
             UNION SELECT author_key, 'asked', id FROM live WHERE assignee_key = %(person)s
@@ -218,6 +252,21 @@ def tally(conn) -> dict[str | None, dict]:
     work = in_hand(conn)
     return {row["actor"]: {**work.get(row["actor"], NOTHING), "counts": {one: row[f"{one}_n"] for one in ("news", "now", "later", "waiting")},
                            "waitsPerson": {"open": row["asked_n"], "blocking": row["blocked_n"]}, "held": row["held_n"]} for row in rows}
+
+
+def awaited(conn) -> dict[str, list[str]]:
+    """Par rôle, chez qui sont ses demandes ouvertes : les autres rôles, les bloquantes d'abord, et les personnes
+    extérieures. Une étape est attendue par le porteur de son ensemble. Pas la personne : ce qu'elle doit est compté à part (`waitsPerson`)."""
+    found: dict[str, list[str]] = {}
+    for row in conn.execute("""SELECT coalesce(w.assignee_key, t.author_key) AS author_key, t.assignee_key, t.owner, a.name
+                               FROM threads t JOIN actors a ON a.name_key = t.assignee_key LEFT JOIN threads w ON w.id = t.part_of
+                               WHERE t.status = 'ouverte' AND t.assignee_key <> %s
+                                     AND (coalesce(w.assignee_key, t.author_key) <> t.assignee_key OR t.owner IS NOT NULL)
+                               ORDER BY t.blocking DESC, t.id""", (PERSON,)).fetchall():
+        for who, name in ((row["author_key"], row["name"] if row["author_key"] != row["assignee_key"] else None), (row["assignee_key"], row["owner"])):
+            if name and who and name not in found.setdefault(who, []):
+                found[who].append(name)
+    return found
 
 
 def starred_by(conn, thread_ids: list[int]) -> dict[int, str | None]:

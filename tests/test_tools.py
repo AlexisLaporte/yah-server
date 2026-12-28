@@ -6,8 +6,12 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from conftest import actor, quoted, seat, text
+from test_manage import get, post
 from test_sessions import publish, session
-from test_threads import call, start, views
+from test_threads import call, on, start, views
+
+
+WAIT = "la réponse de Dana sur le devis"
 
 
 @pytest.fixture
@@ -69,10 +73,13 @@ def test_a_demand_goes_and_comes_back_by_the_tools(crew):
     (thread,) = answer["threads"]
     number = thread["id"]
     assert answer["text"].startswith(f"Demande n° {number} ouverte chez « yah client »") and "aucune session de ce rôle" in answer["text"]
-    assert f"n° {number}, demande (P1) de « yah cto » : « Relire le mod »" in said(vps, "task", "yah client")
+    listed = said(vps, "task", "yah client")
+    assert f"1. à lire : n° {number} (P1) « Relire le mod », de « yah cto »" in listed and "Nouvelles" not in listed and "en cours" not in listed
 
     read = said(vps, "send", "yah client", action="read", id=number)
     assert "┌ « yah cto » sur la machine portable\n│ Le voici.\n└ fin" in read
+    listed = said(vps, "task", "yah client")
+    assert "la première en cours" in listed and "à lire" not in listed
     assert "rangée en maintenant, place 1" in said(vps, "task", "yah client", action="move", id=number, queue="now")
     assert "result : ce qui est fait" in refused(vps, "task", "yah client", action="update", id=number, status="completed")
     done = said(vps, "task", "yah client", action="update", id=number, status="completed", result="Relu, commit abc.")
@@ -87,6 +94,16 @@ def test_a_known_session_is_said_to_be_woken(crew):
     publish(crew["serveur"], session("yah client", closed=True))
     assert "et sa machine la rouvre si elle est fermée" in said(
         crew["portable"], "send", to="yah client", kind="demande", subject="Relire", message="Le voici.")
+
+
+def test_a_role_its_session_left_is_said_to_stay_closed(crew):
+    vps, laptop = crew["serveur"], crew["portable"]
+    old, mine = session("yah client", closed=True), session("yah client")
+    old["at"] = old["closedAt"] = old["at"] - 3_600_000
+    publish(laptop, old)
+    publish(vps, mine)
+    publish(vps, {**mine, "role": "yah cto"})
+    assert "sa session a pris un autre rôle" in said(laptop, "send", to="yah client", kind="demande", subject="Relire", message="Le voici.")
 
 
 def test_send_says_what_is_missing(crew):
@@ -158,13 +175,47 @@ def test_tasks_are_placed_dated_and_named_by_their_last_digits(crew):
     assert views(laptop, "yah cto")["now"] == [second, first]
     assert "place 1" in said(laptop, "task", action="move", id=first % 1000, at=1)
     assert views(laptop, "yah cto")["now"] == [first, second]
-    dated = said(laptop, "task", action="create", subject="Trois", queue="later", reminders=["2099-01-02"])
+    dated = said(laptop, "task", action="create", subject="Trois", queue="later", reminders=["2099-01-02"], waiting_for=WAIT)
     assert dated.endswith("en plus tard (rappel 02/01).")
-    created(laptop, subject="Quatre", queue="later", at=1)
+    created(laptop, subject="Quatre", queue="later", at=1, waiting_for=WAIT)
     listed = said(laptop, "task")
     assert listed.index("« Trois »") < listed.index("« Quatre »")
     assert "priority : P1, P2, P3" in refused(laptop, "task", action="update", id=first, priority="P9")
     assert "pas pour l'action list" in refused(laptop, "task", id=first)
+
+
+def test_a_task_is_put_off_only_for_what_it_waits_for(crew):
+    laptop = crew["portable"]
+    number = created(laptop, subject="Fusionner")
+    for given in ({"action": "create", "subject": "Un", "queue": "later"}, {"action": "create", "subject": "Un", "queue": "later", "due": "2099-01-08"},
+                  {"action": "move", "id": number, "queue": "later"}):
+        assert "waiting_for : plus tard, c'est pour" in refused(laptop, "task", **given)
+    assert "10 à 200" in refused(laptop, "task", action="move", id=number, queue="later", waiting_for="janvier")
+    assert "avec queue later" in refused(laptop, "task", action="create", subject="Un", waiting_for=WAIT)
+    assert "plus tard" in said(laptop, "task", action="move", id=number, queue="later", waiting_for=WAIT)
+    assert f"attend : {WAIT}" in said(laptop, "task") and "sans dire" not in said(laptop, "task")
+    said(laptop, "task", action="update", id=number, reminders=["2099-01-02"])
+    # Revenue en maintenant, sa raison ne vaut plus pour la fois d'après.
+    said(laptop, "task", action="move", id=number, queue="now")
+    assert WAIT not in said(laptop, "task")
+    assert "waiting_for" in refused(laptop, "task", action="move", id=number, queue="later")
+    assert "pour une demande en plus tard" in refused(laptop, "task", action="update", id=number, waiting_for=WAIT)
+
+
+def test_an_old_put_off_task_says_it_has_no_reason_unless_the_person_put_it_there(crew, app_client):
+    laptop = crew["portable"]
+    number = created(laptop, subject="Ancienne")
+    on(laptop, number, method="PATCH", queue="later")
+    assert "Plus tard, sans dire ce qu'elles attendent" in said(laptop, "task")
+    assert "waiting_for" in refused(laptop, "task", action="update", id=number, reminders=["2099-01-02"])
+    said(laptop, "task", action="update", id=number, waiting_for=WAIT)
+    assert "sans dire" not in said(laptop, "task")
+    other = created(laptop, subject="Rangée par la personne")
+    version = call(laptop, "GET", f"/threads?ids={other}").json()["threads"][0]["version"]
+    answer = post(app_client, f"/demande/{other}/quand", version=version, when="later", priority="", due="", reminder="")
+    assert answer.status_code == 303, answer.text
+    assert "attend : la personne l'a rangée là" in said(laptop, "task") and "sans dire" not in said(laptop, "task")
+    assert "attend : la personne l&#x27;a rangée là" in get(app_client, f"/demande/{other}")
 
 
 def test_a_task_followed_for_someone_outside_waits_then_comes_back(crew):
@@ -188,12 +239,12 @@ def test_only_a_manager_reads_and_places_the_tasks_of_a_role(crew):
 
 def test_the_star_is_only_put_and_the_assignee_goes_alone(crew):
     laptop = crew["portable"]
-    number = created(laptop, queue="later")
+    number = created(laptop, queue="later", waiting_for=WAIT)
     assert "seulement true" in refused(laptop, "task", action="update", id=number, starred=False)
     assert "étoilée" in said(laptop, "task", action="update", id=number, starred=True)
     assert "priority dans un autre update" in refused(laptop, "task", action="update", id=number, assignee="yah client", priority="P1")
     assert "passée à « yah client »" in said(laptop, "task", action="update", id=number, assignee="yah client")
-    assert views(laptop, "yah client")["news"] == [number]
+    assert views(laptop, "yah client")["now"] == [number]
 
 
 def test_the_archive_finds_what_was_closed(crew):

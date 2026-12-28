@@ -14,7 +14,9 @@ from urllib.parse import unquote
 from psycopg.types.json import Jsonb
 from fastapi import Depends, Header, HTTPException, Request
 
-from . import reservations
+from . import keys, reservations
+from .limits import network
+from .names import Names
 from .rules import PERSON, SID, is_short, key
 
 
@@ -49,25 +51,55 @@ def admitted(request: Request) -> None:
     request.app.state.entry.admit(request)
 
 
+def address_of(request: Request) -> str:
+    """Le réseau d'où vient la requête, celui que dit le relais de confiance (FORWARDED_ALLOW_IPS, lu par uvicorn)."""
+    return network(request.client.host if request.client else "")
+
+
+@dataclass(frozen=True)
+class Held:
+    """Un jeton reconnu. `until` : d'ici là, il se passe de la base ; `address`, d'où il l'a fait (vide : peu importe)."""
+    name: str
+    role_key: str | None
+    until: float
+    address: str | None
+
+
 def bearer_of(request: Request, authorization: str = Header(default=""), passed: None = Depends(admitted)) -> tuple[str, str | None]:
     """Le nom que porte le jeton, et la clé du seul rôle qu'il tient si c'est celui d'un agent."""
     scheme, _, token = authorization.partition(" ")
     if scheme.lower() != "bearer" or not token:
         raise HTTPException(401, "jeton attendu : Authorization: Bearer <jeton>")
-    digest = token_digest(token)
-    known = request.app.state.tokens
+    digest, address = token_digest(token), address_of(request)
+    known: dict[bytes, Held] = request.app.state.tokens
+    held = known.get(digest)
+    if held is None or time.monotonic() >= held.until or held.address not in (None, address):
+        # Un jeton fini n'est plus présenté : sans ce ménage, il resterait en mémoire.
+        for one, old in list(known.items()):
+            if time.monotonic() >= old.until:
+                known.pop(one, None)
+        held = recognized(request, digest, address)
+        known[digest] = held
+    return held.name, held.role_key
+
+
+def recognized(request: Request, digest: bytes, address: str) -> Held:
     now = time.monotonic()
-    if digest in known and now - known[digest][1] < TOKEN_TTL_S:
-        return known[digest][0]
     with request.app.state.pool.connection() as conn:
-        row = conn.execute(
-            "SELECT name, role_key FROM machines WHERE token_sha256 = %s AND revoked_at IS NULL", (digest,)
-        ).fetchone()
-    if row is None:
-        known.pop(digest, None)
+        # Une machine dont une clé a été approuvée, même révoquée depuis, n'entre plus par son jeton durable.
+        row = conn.execute("""SELECT name, role_key FROM machines m WHERE token_sha256 = %s AND revoked_at IS NULL
+                              AND NOT EXISTS (SELECT 1 FROM machine_keys k WHERE k.machine = m.name)""", (digest,)).fetchone()
+        if row is not None:
+            return Held(row["name"], row["role_key"], now + TOKEN_TTL_S, None)
+        # Un jeton court (keys.py) finit à l'heure dite, et ne sert que d'où sa machine a le droit de parler.
+        key = keys.holder(conn, digest)
+        is_allowed = key is not None and keys.noted(conn, key, address)
+    if key is None:
+        request.app.state.tokens.pop(digest, None)
         raise HTTPException(401, "jeton inconnu ou révoqué")
-    known[digest] = ((row["name"], row["role_key"]), now)
-    return known[digest][0]
+    if not is_allowed:
+        raise HTTPException(403, f"« {key['machine']} » n'a pas le droit de parler de ce réseau")
+    return Held(key["machine"], None, now + min(TOKEN_TTL_S, key["seconds"]), address)
 
 
 def machine_of(bearer: tuple[str, str | None] = Depends(bearer_of)) -> str:
@@ -85,7 +117,7 @@ def agent_of(request: Request, bearer: tuple[str, str | None] = Depends(bearer_o
         raise HTTPException(403, f"« {name} » est une machine : /mcp n'ouvre qu'au jeton d'un agent (yah agent add)")
     with request.app.state.pool.connection() as conn:
         role = conn.execute("SELECT name FROM actors WHERE name_key = %s", (role_key,)).fetchone()["name"]
-        reservations.check_role(conn, role_key, role, name)
+        reservations.check_role(conn, role, name)
     return Author(machine=name, role=role, session=str(uuid.uuid5(uuid.NAMESPACE_URL, f"yah://agent/{name}")))
 
 
@@ -133,7 +165,9 @@ def checked_author(request: Request, machine: str, yah_role: str | None, yah_ses
         raise HTTPException(403, f"« {PERSON} » n'est pas un rôle : c'est la personne, qui répond par /boite ou le bandeau")
     with request.app.state.pool.connection() as conn:
         if role is not None:
-            reservations.check_role(conn, key(role), role, machine)
+            # Une session peut encore signer d'un ancien nom de son rôle.
+            role = Names(conn).current(role)
+            reservations.check_role(conn, role, machine)
         # Les identifiants de session sont publics (GET /sessions) : celui qu'une autre machine
         # publie n'est pas une session de celle-ci.
         if conn.execute(

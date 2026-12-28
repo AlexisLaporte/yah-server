@@ -1,28 +1,19 @@
-"""Le rendu HTML de l'équipe (routes/equipe.py), d'après GET /team : mêmes règles que ui.py, tout
-est échappé, aucun script. Noms, signes, couleurs et ordre : lexique du README (/team rend déjà
-groupes et rôles dans l'ordre d'affichage)."""
+"""Le rendu HTML d'un rôle et de sa session, dans les pages d'un projet, d'un rôle et d'une demande : mêmes règles que ui.py,
+tout est échappé, aucun script. Noms, signes et couleurs : docs/lexique.md. L'accueil est dans site/."""
 import shlex
 
 from .routes.sessions import UNKNOWN_RENDER
 from .team import activity, role_state, since
 from .threads import is_asked
-from .ui import age, ago, esc, group_label, moment, number, project_link, role_link, shell
-from .ui_boite import first_asked, kind_of, sign_of
-from .ui_demands import heat, of_person, stalled_said
+from .ui import age, esc, moment, number, role_link
+from .ui_demands import heat, rest_said
 
 # L'état d'une session : (classe du signe, nom montré). « attend ta réponse » couvre question et reply.
 STATES = {"working": ("run", "au travail"), "waiting": ("wait", "attend ta réponse"), "idle": ("idle", "au repos")}
-WAITING_FIRST = ("waiting", "working", "idle")
 # yah ne garde que deux jours une session fermée : au-delà, il ne sait pas si le rôle a déjà tourné.
 NEVER = "aucune session depuis deux jours"
 
 CSS = """
-.stats { display: flex; gap: 32px; margin: 0; flex-wrap: wrap; }
-.stats dt { font-size: 12px; color: var(--mute); } .stats dd { margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -.02em; }
-.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
-.tile { display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; border: 1px solid var(--bd); border-radius: 8px; color: var(--ink); }
-.tile:hover { background: var(--card); text-decoration: none; }
-.tile .kind { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; }
 .role { display: grid; grid-template-columns: minmax(170px, 210px) 120px 76px 132px minmax(0, 1fr) minmax(0, 230px);
   grid-template-areas: "who state where last for cmd"; gap: 16px; align-items: center; min-height: 52px; padding: 6px 8px;
   border-top: 1px solid var(--hair); border-radius: 6px; }
@@ -46,18 +37,12 @@ CSS = """
 .cmd-label { display: none; font-size: 12px; color: var(--mute); }
 .tabs { display: flex; gap: 4px; flex-wrap: wrap; } .tabs a { display: inline-flex; align-items: center; min-height: 40px; padding: 0 16px;
   border-radius: 999px; color: var(--mute); } .tabs a[aria-current] { background: var(--card); color: var(--ink); font-weight: 600; }
-.proj { display: grid; grid-template-columns: minmax(160px, 1.2fr) 1fr 1.4fr 1fr; gap: 4px 16px; align-items: center; min-height: 52px;
-  padding: 8px; border-top: 1px solid var(--hair); }
-.proj.cols { min-height: 0; border-top: 0; font-size: 12px; color: var(--mute); }
-.proj .press { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; min-width: 0; }
 .folded > summary { color: var(--mute); font-size: 13px; padding: 0 8px; border-top: 1px solid var(--hair); justify-content: flex-start; }
-.duo { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 32px 40px; }
 @media (max-width: 900px) {
   .role { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "who where" "state state" "for for" "cmd cmd";
     gap: 4px 12px; padding: 12px 0; border-radius: 0; }
   .role:hover { background: none; } .role.cols { display: none; }
   .c-state, .c-for, .c-cmd { padding-left: 42px; } .c-last { display: none; } .c-where { color: var(--mute); }
-  .proj { grid-template-columns: minmax(0, 1fr) auto; padding: 12px 0; } .proj.cols { display: none; } .proj .press { grid-column: 1 / -1; order: 3; }
   .c-state .when { font-weight: 400; color: var(--mute); } .cmd-label { display: block; }
   .see ~ .cmd, .see ~ .cmd-label { display: none; } }
 @media (min-width: 901px) { .c-state .when { display: none; } }
@@ -78,6 +63,9 @@ def join_command(session: dict) -> str:
 
 
 def resume_command(resume: dict) -> str:
+    """Vide si sa conversation n'existe plus."""
+    if not resume["resumable"]:
+        return ""
     command = f"claude --resume {resume['sid']}"
     return f"cd {shlex.quote(resume['cwd'])} && {command}" if resume.get("cwd") else command
 
@@ -100,6 +88,23 @@ def open_links(session: dict) -> str:
     return f'<span class="see">{"".join(links)}</span>' if links else ""
 
 
+def carrier_session(role: dict) -> str:
+    """La session d'un rôle, à ouvrir dans Claude, ou pourquoi elle ne s'ouvre pas : sur la page d'une demande qu'il porte."""
+    if not role["open"]:
+        return '<p class="small muted" style="margin: 0">Sa session est fermée : elle lira ton message en se rouvrant.</p>'
+    shown = []
+    for one in role["open"]:
+        said = f"Sa session : {said_of(one)[1]}, sur {one['machine']}"
+        button = ""
+        if one.get("link"):
+            button = f'<a class="btn" href="{esc(one["link"])}" target="_blank" rel="noopener">Ouvrir la session</a>'
+        else:
+            said += " (pas de lien vers Claude)"
+        screen = f'<a class="small" href="/ecran/{esc(one["sid"])}">Écran ›</a>' if one.get("terminal") else ""
+        shown.append(f'<div class="actions">{button}{screen}<span class="small muted">{esc(said)}</span></div>')
+    return "".join(shown)
+
+
 def counted(role: dict) -> str:
     """Ses demandes en comptes : ce qui n'est pas rangé, ses deux files, et ce qu'il attend."""
     counts = role["counts"]
@@ -109,12 +114,12 @@ def counted(role: dict) -> str:
 
 
 def current(role: dict) -> str:
-    """Sa demande en cours : l'étoile de la personne, son urgence en couleur, et depuis quand elle est à l'arrêt."""
-    one, halted = role["now"], stalled_said(role["stalledSince"])
+    """Sa demande en cours, qui s'ouvre : l'étoile de la personne, son urgence en couleur, et pourquoi elle n'avance pas."""
+    one, rest = role["now"], rest_said(role)
     if one is None:
         return ""
-    return (f'<span class="doing demand {heat(one)}">{"★ " if one["starred"] else ""}{number(one)} {esc(one["subject"])}</span>'
-            f'{f"<span class=\"small\">{halted}</span>" if halted else ""}')
+    return (f'<a class="doing demand {heat(one)}" href="/demande/{one["id"]}">{"★ " if one["starred"] else ""}{number(one)} {esc(one["subject"])}</a>'
+            f'{f"<span class=\"small muted\">{rest}</span>" if rest else ""}')
 
 
 def for_person(asked: list[dict]) -> str:
@@ -157,7 +162,7 @@ def role_row(role: dict, asked: list[dict], depth: int = 0) -> str:
         resume = role["resume"]
         where = resume["machine"] if resume else "—"
         when = f"fermé {moment(resume['closedAt'])}" if resume else NEVER
-        command = f"↺ {resume_command(resume)}" if resume else ""
+        command = f"↺ {resume_command(resume)}" if resume and resume["resumable"] else ""
         cmd_label, see, closed = "Reprendre", "", " closed"
     counts = counted(role)
     tasks = "".join((current(role), f'<span class="counts">{esc(counts)}</span>' if counts else ""))
@@ -184,86 +189,9 @@ def tabs(current: str, active: int, archived: int) -> str:
         + '</nav><a class="btn primary" href="/projets/nouveau">Nouveau projet</a></div>')
 
 
-def pressing(roles: list[dict]) -> str:
-    """L'état de son rôle le plus pressant : qui attend la personne, sinon au travail, au repos, fermé."""
-    opened = [(WAITING_FIRST.index(state_of(one)), one["role"]) for one in roles if one["open"]]
-    if not opened:
-        return '<span class="press st-idle"><span class="dot off" aria-hidden="true"></span>aucun ouvert</span>'
-    rank, name = min(opened, key=lambda pair: pair[0])
-    sign, said = STATES[WAITING_FIRST[rank]]
-    who = f" · {name}" if WAITING_FIRST[rank] == "waiting" else ""
-    return f'<span class="press st-{sign}"><span class="dot {sign if sign != "idle" else ""}" aria-hidden="true"></span>{esc(said + who)}</span>'
-
-
-def project_row(name: str, roles: list[dict], asked: dict[str, list[dict]]) -> str:
-    count, opened = len(roles), sum(1 for one in roles if one["open"])
-    said = f'{count} rôle{"s" if count > 1 else ""}' + (f' · {opened} ouvert{"s" if opened > 1 else ""}' if opened else "")
-    halted = sum(1 for one in roles if one["stalledSince"])
-    said += f" · {halted} à l'arrêt" if halted else ""
-    return (f'<div class="proj"><a href="{esc(project_link(name))}" style="font-weight: 600; font-size: 15px">{esc(group_label(name))}</a>'
-            f'<span class="small muted">{said if count else "aucun rôle"}</span>{pressing(roles)}'
-            f'<span class="small">{for_person([one for role in roles for one in asked.get(role["role"], [])])}</span></div>')
-
-
 def asked_by(waiting: list[dict]) -> dict[str, list[dict]]:
     """Par rôle, ses demandes ouvertes à la personne."""
     found: dict[str, list[dict]] = {}
     for one in filter(is_asked, waiting):
         found.setdefault(one["author"], []).append(one)
     return found
-
-
-def tile(one: dict) -> str:
-    sign = sign_of(one)
-    return (f'<a class="tile" href="/boite/{one["id"]}"><span class="kind st-{sign if sign != "off" else "idle"}">'
-            f'<span class="dot {sign}" aria-hidden="true"></span>{esc(kind_of(one))}</span>'
-            f'<b style="line-height: 1.35">{esc(one["subject"])}</b>'
-            f'<span class="small muted">{number(one)} · {esc(one["author"] or "sans rôle")} · {esc(ago(one["last"]["at"]))}</span></a>')
-
-
-def index(person, team: dict, projects: list[dict], waiting: list[dict], starred: list[dict]) -> str:
-    """`projects` : tous les projets, avec leur statut ; ceux qui n'ont aucun rôle se montrent aussi.
-    `waiting` : les en-têtes de ce qui attend la personne ; `starred` : ceux des demandes auxquelles elle tient."""
-    active = [row["name"] for row in projects if row["status"] == "active"]
-    known = {*active, "_"}
-    roles = [r for g in team["groups"] for r in g["roles"]]
-    sessions = [s for r in roles for s in r["open"]] + team["alone"]["open"]
-    working = sum(1 for s in sessions if activity(s) == "working")
-    asked = asked_by(waiting)
-    machines = team["machines"]
-    stats = (f'<dl class="stats"><div><dt>Ouvertes</dt><dd>{len(sessions)}</dd></div>'
-             f'<div><dt>Au travail</dt><dd class="st-run">{working}</dd></div>'
-             f'<div><dt>T\'attendent</dt><dd class="st-wait">{person.waiting}</dd></div>'
-             f'<div><dt>Machines</dt><dd>{len(machines)} <span class="small muted" style="font-weight: 400">'
-             f'{esc(" · ".join(m["machine"] for m in machines))}</span></dd></div></dl>')
-    waits = (f'<section aria-labelledby="atoi"><h2 id="atoi" class="label">T\'attendent</h2><div class="tiles">'
-             f'{"".join(map(tile, first_asked(waiting)))}</div></section>') if waiting else ""
-    waits += of_person(starred, {one["role"]: one for one in roles})
-    listed = [g for g in team["groups"] if g["group"] in known]
-    named = {g["group"] for g in listed}
-    rows = "".join(project_row(g["group"], g["roles"], asked) for g in listed) + "".join(
-        project_row(name, [], asked) for name in sorted(active) if name not in named)
-    groups = (f'<section><div class="head"><h2>Projets</h2></div><div class="proj cols" aria-hidden="true"><span>Projet</span>'
-              f'<span>Rôles</span><span>Le plus pressant</span><span>Pour toi</span></div>{rows}</section>') if rows else ""
-    # Des sessions ouvertes sous un rôle ou un projet que yah ne tient pas : elles restent visibles.
-    strays = [one for g in team["groups"] if g["group"] not in known for one in g["roles"]]
-    if strays:
-        groups += (f'<section><div class="head"><h2>Hors projet</h2></div>{columns()}'
-                   f'{"".join(role_row(one, asked.get(one["role"], [])) for one in strays)}</section>')
-    alone = "".join(
-        f'<li class="line small"><span>{esc(s.get("name") or s["sid"][:8])} · {esc(said_of(s)[1])}'
-        f'{f" · <code class=\"muted\">{esc(s["cwd"])}</code>" if s.get("cwd") else ""}</span>'
-        f'<span class="muted">{esc(s["machine"])}</span></li>' for s in team["alone"]["open"])
-    open_by = {m["machine"]: sum(1 for s in sessions if s["machine"] == m["machine"]) for m in machines}
-    seen = "".join(
-        f'<li class="line small"><span><span class="dot {"fail" if m["stale"] else "ok"}" aria-hidden="true" '
-        f'style="margin-right: 8px"></span>{esc(m["machine"])} · {open_by[m["machine"]]} ouverte'
-        f'{"s" if open_by[m["machine"]] > 1 else ""}{" · mod " + esc(m["mod"]) if m.get("mod") else ""}</span><span class="muted">'
-        f'{"muette · dernière publication " if m["stale"] else "publie · "}{esc(ago(m["published_at"]))}</span></li>' for m in machines)
-    body = (f'<div class="actions" style="justify-content: space-between; align-items: flex-end; gap: 24px">'
-            f'<div><h1>Équipe</h1><p class="lead">Tes projets, leurs rôles, et ce qui t\'attend.</p></div>'
-            f'{tabs("equipe", len(active), len(projects) - len(active))}</div>{stats}{waits}{groups or "<p class=\"muted\">Aucun projet.</p>"}'
-            f'<div class="duo"><section><h2 class="label">Sans rôle</h2><ul class="items">'
-            f'{alone or "<li class=\"line small muted\">Aucune session ouverte sans rôle.</li>"}</ul></section>'
-            f'<section><h2 class="label">Machines</h2><ul class="items">{seen}</ul></section></div>')
-    return shell("yah · équipe", person, body, "equipe", style=CSS)

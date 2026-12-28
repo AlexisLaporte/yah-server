@@ -61,6 +61,11 @@ def test_the_urgency_is_said_by_yah(crew, at):  # noqa: F811
         "du jour": {"due": day(0)}, "demain": {"due": day(1)}, "en retard": {"due": day(-4)}}.items()}
     assert [name for name, one in said.items() if one == "high"] == ["P1", "du jour", "en retard"]
     assert [name for name, one in said.items() if one == "medium"] == ["P2"]
+    # À faire maintenant, mais son jour n'est pas venu : sans couleur.
+    dated = {name: mine(laptop, **fields)["urgency"] for name, fields in {
+        "rappel P1": {"priority": "P1", "reminders": [day(2)]}, "rappel P2": {"priority": "P2", "reminders": [day(2)]},
+        "loin": {"priority": "P2", "due": day(20)}, "proche": {"priority": "P2", "due": day(3)}}.items()}
+    assert dated == {"rappel P1": "low", "rappel P2": "low", "loin": "low", "proche": "medium"}
     # Pas encore rangée, elle compte comme à faire ; bloquante, elle presse partout.
     assert start(laptop, "yah client", priority="P1")["urgency"] == "high" and start(laptop, "yah client", blocking=True)["urgency"] == "high"
     done = mine(laptop, priority="P1")["id"]
@@ -111,7 +116,8 @@ def test_a_demand_comes_back_on_its_day(crew, at, tick):  # noqa: F811
     assert tick() == 0
     # Le service était arrêté hier : une seule annonce, le rappel à venir reste.
     at(2, hour=8)
-    assert tick() == 3 and tick() == 0
+    # Trois reviennent ; l'une est aussi relue, son échéance est à trois jours.
+    assert tick() == 4 and tick() == 0
     assert views(laptop, "yah cto") == {"news": [reminded, due, outside], "now": [starred, due, reminded, first], "later": [undated], "waiting": [outside]}
     back = head(laptop, reminded)
     assert back["reminders"] == [day(9)] and unread(back)["yah cto"] == 1
@@ -134,6 +140,25 @@ def test_a_due_day_is_read_again_by_every_machine(crew, at, tick):  # noqa: F811
     assert tick() == 1 and tick() == 0
     (read,) = laptop.call("GET", f"/threads?since={one['seq']}").json()["threads"]
     assert read["id"] == one["id"] and read["urgency"] == "high" and read["version"] == one["version"] and read["changedAt"] == one["changedAt"]
+
+
+def test_a_reached_reminder_brings_the_colour(crew, at, tick):  # noqa: F811
+    laptop = crew["portable"]
+    one = mine(laptop, priority="P2", due=day(30), reminders=[day(2)])
+    at(2)
+    assert one["urgency"] == "low" and tick() == 1
+    back = head(laptop, one["id"])
+    assert (back["reminders"], back["urgency"]) == ([], "medium")
+    # Une nouvelle date la remet à plus tard.
+    assert on(laptop, one["id"], method="PATCH", reminders=[day(9)]).json()["urgency"] == "low"
+    assert on(laptop, one["id"], method="PATCH", reminders=[]).json()["urgency"] == "low"
+
+
+def test_a_near_due_day_brings_the_colour(crew, at, tick):  # noqa: F811
+    one = mine(crew["portable"], priority="P1", due=day(5))
+    at(2, hour=0)
+    assert one["urgency"] == "low" and tick() == 1
+    assert head(crew["portable"], one["id"])["urgency"] == "high"
 
 
 def test_the_clock_runs_with_the_service(database, app_database, monkeypatch):

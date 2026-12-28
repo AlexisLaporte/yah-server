@@ -5,9 +5,10 @@ from fastapi import HTTPException
 
 from . import actors, reservations
 from .auth import Author
-from .documents import CHART, check_version, lock
+from .documents import check_version
+from .locks import CHART, lock
 from .routes.versions import check_group
-from .rules import TRANSVERSE, check_folder, key, ms
+from .rules import TRANSVERSE, check_folder, ms
 
 COLUMNS = """p.*, (SELECT max(version) FROM documents WHERE group_name = p.name AND kind = 'brief') AS brief,
              (SELECT max(version) FROM documents WHERE group_name = p.name AND kind = 'chantier' AND NOT deleted) AS current"""
@@ -48,7 +49,8 @@ def check_is_manager(chart: actors.Chart, group: str, author: Author) -> None:
     if author.machine == reservations.BROWSER:
         return
     managers = chart.managers_of(group)
-    if author.role is None or key(author.role) not in managers:
+    role = None if author.role is None else chart.named(author.role)
+    if role is None or role["name_key"] not in managers:
         who = f"le rôle « {author.role} »" if author.role else "une session sans rôle"
         names = ", ".join(sorted(managers.values())) or "aucun"
         raise HTTPException(403, f"{who} n'est pas manager du groupe « {group} » (managers : {names})")

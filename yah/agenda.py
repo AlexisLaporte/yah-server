@@ -3,14 +3,14 @@ ce qu'elle dit, et aucun client ne la recalcule.
 
 Une demande ouverte est dans une colonne : à faire maintenant, datée (rangée en « plus tard », elle revient
 d'elle-même), ou plus tard, sans date. Elle revient le jour de son premier rappel ; sans rappel,
-NOTICE_DAYS jours avant son échéance (yah/recall.py la ramène, à partir de MORNING heures).
+quelques jours avant son échéance (yah/recall.py la ramène, à partir d'une certaine heure). Ces jours, cette heure et les
+couleurs sont des réglages de la personne (yah/preferences.py).
 """
 from datetime import date, datetime, timedelta
 
 from . import settings
+from .preferences import current
 
-MORNING = 8
-NOTICE_DAYS = 3
 COLUMNS = ("now", "dated", "later")
 
 
@@ -25,7 +25,7 @@ def today() -> date:
 def reached() -> date:
     """Le dernier jour dont l'heure des rappels est passée."""
     now = clock()
-    return now.date() if now.hour >= MORNING else now.date() - timedelta(days=1)
+    return now.date() if now.hour >= current().morning else now.date() - timedelta(days=1)
 
 
 def first_day() -> date:
@@ -34,12 +34,13 @@ def first_day() -> date:
 
 
 def notice(due: date) -> date:
-    return due - timedelta(days=NOTICE_DAYS)
+    return due - timedelta(days=current().noticeDays)
 
 
 def returns_on(row: dict) -> date | None:
     """Le jour où cette demande revient en tête de « maintenant » ; None si rien ne la fera revenir."""
-    if row["status"] != "ouverte":
+    if row["status"] != "ouverte" or row["starts_after"] is not None:
+        # Une étape qui en attend une autre ne revient qu'avec elle (steps.py).
         return None
     if row["reminders"]:
         return row["reminders"][0]
@@ -47,7 +48,7 @@ def returns_on(row: dict) -> date | None:
 
 
 def column(row: dict) -> str | None:
-    """Sa colonne ; None pour ce qui attend une personne extérieure. Pas encore rangée, elle est à faire."""
+    """Sa colonne ; None pour ce qui attend une personne extérieure. Chez la personne, sans file, elle est à faire."""
     if row["owner"] is not None:
         return None
     if row["queue"] != "later":
@@ -55,15 +56,30 @@ def column(row: dict) -> str | None:
     return "dated" if returns_on(row) else "later"
 
 
+def is_reached(row: dict) -> bool:
+    """Son jour est venu : un rappel l'a ramenée depuis qu'on l'a datée (`recalled_on`) ; sinon le jour de son premier
+    rappel, ou sans rappel, le jour où son échéance approche (`notice`). Sans date, rien ne la fait attendre."""
+    if row["recalled_on"] is not None:
+        return True
+    if row["reminders"]:
+        return row["reminders"][0] <= today()
+    return row["due"] is None or notice(row["due"]) <= today()
+
+
 def urgency(row: dict) -> str:
-    """« high » : à faire d'abord (la personne y tient, elle bloque son auteur, son échéance est là, ou c'est
-    une P1 à faire maintenant) ; « medium » : une P2 à faire maintenant ; « low » : le reste."""
+    """« high » : à faire d'abord ; « medium » : ensuite ; « low » : le reste. La personne choisit ce qui est toujours « high »
+    (elle y tient, elle bloque son auteur, son échéance est là), et la couleur d'une P1 et d'une P2 à faire maintenant."""
     if row["status"] != "ouverte":
         return "low"
-    is_now = column(row) == "now"
-    if row["starred"] or row["blocking"] or is_due(row) or (is_now and row["priority"] == "P1"):
+    rules = current()
+    if (rules.redStarred and row["starred"]) or (rules.redBlocking and row["blocking"]) or (rules.redDue and is_due(row)):
         return "high"
-    return "medium" if is_now and row["priority"] == "P2" else "low"
+    if column(row) != "now" or not is_reached(row) or row["priority"] not in ("P1", "P2"):
+        return "low"
+    is_dated = bool(row["due"] or row["reminders"] or row["recalled_on"])
+    if row["priority"] == "P1":
+        return rules.p1Reached if is_dated else rules.p1Undated
+    return rules.p2Reached if is_dated else rules.p2Undated
 
 
 def is_due(row: dict) -> bool:

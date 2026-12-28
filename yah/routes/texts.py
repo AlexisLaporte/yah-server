@@ -4,7 +4,7 @@ fiche des rôles. Leur contenu seul : qui est actif, sous qui et dans quel dossi
 from fastapi import APIRouter, Depends, Request, Response
 
 from ..auth import machine_of
-from ..documents import DOCUMENT_COLUMNS, public
+from ..documents import DOCUMENT_COLUMNS, DOCUMENTS, public
 from ..pages import Limit, cut
 
 router = APIRouter()
@@ -12,7 +12,7 @@ router = APIRouter()
 KINDS = {"brief": ("brief", "group"), "chantier": ("current", "group"), "role": ("card", "role")}
 OWNER = "CASE kind WHEN 'role' THEN name_key ELSE group_name END"
 # La version supprimée d'une fiche dit qu'un rôle a changé de groupe ou s'est archivé : pas un texte.
-LAST = f"""SELECT DISTINCT ON (kind, {OWNER}) * FROM documents
+LAST = f"""SELECT DISTINCT ON (kind, {OWNER}) * FROM {DOCUMENTS}
            WHERE kind IN ('brief', 'chantier', 'role') AND NOT (kind = 'role' AND deleted)
            ORDER BY kind, {OWNER}, version DESC"""
 

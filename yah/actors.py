@@ -1,7 +1,7 @@
 """Les acteurs : les rôles, leur groupe, leur manager, leur rang et leur statut (docs/modele.md).
 
 L'organigramme se déduit du champ manager ; créer, déplacer, ranger, archiver ou rouvrir un rôle est
-une seule écriture, sur sa version. `actors` porte l'état en vigueur, `actor_history` chaque version
+une seule écriture, sur sa version ; le renommer aussi (names.py : son identifiant, `name_key`, ne change pas). `actors` porte l'état en vigueur, `actor_history` chaque version
 avec son auteur. Archiver ne supprime rien : le rôle et sa fiche se relisent et se rouvrent.
 """
 from collections.abc import Iterable
@@ -9,14 +9,16 @@ from dataclasses import dataclass
 
 from fastapi import HTTPException
 
-from . import reservations
+from . import names, reservations
 from .auth import Author
-from .documents import CHART, Text, append, check_version, lock
+from .documents import DOCUMENTS, Text, append, check_version
+from .locks import CHART, lock
 from .ranking import slot
 from .routes.sessions import snapshots
 from .rules import PERSON, TRANSVERSE, is_short, key, ms
 
-COLUMNS = "a.*, m.name AS manager_name"
+COLUMNS = """a.*, m.name AS manager_name,
+             (SELECT array_agg(n.name ORDER BY n.rank) FROM actor_names n WHERE n.actor_key = a.name_key) AS names"""
 CURRENT = f"SELECT {COLUMNS} FROM actors a LEFT JOIN actors m ON m.name_key = a.manager_key"
 
 
@@ -26,9 +28,14 @@ class Chart:
     def __init__(self, rows: Iterable[dict]):
         self.roles = {row["name_key"]: row for row in rows}
         self.under: dict[str, list[dict]] = {}
+        self.keys = {key(name): row["name_key"] for row in self.roles.values() for name in (*names.former(row), row["name"])}
         for row in self.roles.values():
             if row["manager_key"] is not None:
                 self.under.setdefault(row["manager_key"], []).append(row)
+
+    def named(self, name: str) -> dict | None:
+        """Le rôle actif que ce nom désigne, ou a désigné."""
+        return self.roles.get(self.keys.get(key(name), ""))
 
     def of_group(self, group: str | None) -> list[dict]:
         return [row for row in self.roles.values() if row["group_name"] == group]
@@ -96,22 +103,27 @@ def chart(conn) -> Chart:
         f"{CURRENT} WHERE a.kind = 'role' AND a.status = 'active' ORDER BY a.rank, a.name_key").fetchall())
 
 
+def named(conn, name: str) -> dict | None:
+    """L'acteur que ce nom désigne, ou a désigné."""
+    return get(conn, names.key_of(conn, name))
+
+
 def get(conn, name_key: str) -> dict | None:
     return conn.execute(f"{CURRENT} WHERE a.name_key = %s", (name_key,)).fetchone()
 
 
 def role_of(conn, name: str) -> dict:
     """Le rôle de ce nom, actif ou archivé ; 404 s'il n'existe pas."""
-    row = get(conn, check_name(name))
+    check_name(name)
+    row = named(conn, name)
     if row is None or row["kind"] != "role":
         raise HTTPException(404, f"rôle inconnu : « {name} »")
     return row
 
 
-def check_name(name: str) -> str:
+def check_name(name: str) -> None:
     if not is_short(name):
         raise HTTPException(404, "nom de rôle invalide : 80 caractères au plus, lettres, chiffres, espace et « _.@- »")
-    return key(name)
 
 
 def home_of(row: dict) -> str:
@@ -119,11 +131,15 @@ def home_of(row: dict) -> str:
     return row["group_name"] or TRANSVERSE
 
 
+def card_text(row: dict) -> Text:
+    return Text(home_of(row), "role", row["name"], row["name_key"])
+
+
 def card_of(conn, row: dict) -> dict | None:
     """La fiche d'un rôle ; archivé, la dernière qu'il avait."""
     if row["status"] == "active":
-        return Text(home_of(row), "role", row["name"]).live(conn)
-    return conn.execute("""SELECT * FROM documents WHERE kind = 'role' AND name_key = %s AND NOT deleted
+        return card_text(row).live(conn)
+    return conn.execute(f"""SELECT * FROM {DOCUMENTS} WHERE kind = 'role' AND name_key = %s AND NOT deleted
                            ORDER BY version DESC LIMIT 1""", (row["name_key"],)).fetchone()
 
 
@@ -133,7 +149,7 @@ def author_public(row: dict) -> dict:
 
 
 def public(row: dict, manages: bool, card: int | None) -> dict:
-    return {"kind": row["kind"], "name": row["name"], "group": row["group_name"], "manager": row["manager_name"],
+    return {"kind": row["kind"], "name": row["name"], "formerNames": names.former(row), "group": row["group_name"], "manager": row["manager_name"],
             "rank": row["rank"], "status": row["status"], "manages": manages, "version": row["version"],
             "card": card, "seq": row["seq"], "author": author_public(row), "at": ms(row["at"])}
 
@@ -160,30 +176,40 @@ def history(conn, name: str) -> list[dict]:
     rows = conn.execute(
         """SELECT h.*, m.name AS manager_name FROM actor_history h LEFT JOIN actors m ON m.name_key = h.manager_key
            WHERE h.name_key = %s ORDER BY h.version DESC""", (row["name_key"],)).fetchall()
-    return [{"version": one["version"], "group": one["group_name"], "manager": one["manager_name"], "rank": one["rank"],
+    return [{"version": one["version"], "name": one["label"], "group": one["group_name"], "manager": one["manager_name"], "rank": one["rank"],
              "status": one["status"], "author": author_public(one), "at": ms(one["at"])} for one in rows]
+
+
+# La première version du mod qui suit un rôle renommé.
+FOLLOWS_NAMES = (0, 91, 0)
 
 
 @dataclass(frozen=True)
 class Wish:
     """Ce que l'appelant demande pour un rôle. `after` : le rôle qui le précède dans son groupe, None
-    pour la première place ; il ne compte que si `is_placed`."""
+    pour la première place ; il ne compte que si `is_placed`. `name` : son nouveau nom, None s'il le garde."""
     group: str | None
     manager: str | None
     status: str
     after: str | None = None
     is_placed: bool = False
+    name: str | None = None
 
 
 def write(conn, name: str, wish: Wish, author: Author, expected: int) -> dict:
     """Crée ou change un rôle, avec ce qui en découle : sa fiche le suit."""
-    role_key = check_name(name)
-    if role_key == PERSON:
-        raise HTTPException(409, f"« {PERSON} » est l'adresse de la personne dans le courrier : pas un nom de rôle")
-    lock(conn, CHART, f"role/{role_key}")
+    for one in (name, wish.name or name):
+        check_name(one)
+        if key(one) == PERSON:
+            raise HTTPException(409, f"« {PERSON} » est l'adresse de la personne dans le courrier : pas un nom de rôle")
+    lock(conn, CHART)
+    role_key = names.key_of(conn, name)
+    lock(conn, f"role/{role_key}")
     before = get(conn, role_key)
     for group in {wish.group, before and before["group_name"]} - {None}:
         reservations.check_group(conn, group, author.machine)
+    if expected == 0 and before is not None and key(before["name"]) != key(name):
+        raise HTTPException(409, f"« {name} » est un ancien nom du rôle « {before['name']} », qui le garde : choisis un autre nom")
     check_version(expected, before["version"] if before else 0)
     active = chart(conn)
     if wish.status == "archived":
@@ -193,23 +219,73 @@ def write(conn, name: str, wish: Wish, author: Author, expected: int) -> dict:
         check_home(conn, wish.group)
         manager_key = check_manager(active, role_key, name, wish.manager)
         rank = place(conn, active, role_key, before, wish)
-    save(conn, role_key, name, wish.group, manager_key, rank, wish.status, author)
+    called = before["name"] if before else name
+    is_renamed = wish.name is not None and wish.name != called
+    if is_renamed:
+        check_rename(conn, before, wish)
+    save(conn, role_key, wish.name if is_renamed else called, wish.group, manager_key, rank, wish.status, author)
     follow(conn, before, get(conn, role_key), author)
+    if is_renamed:
+        rename(conn, before, get(conn, role_key), author)
     after = chart(conn)
     turned = [one for one in active.roles.keys() | after.roles.keys() if active.manages(one) != after.manages(one)]
     touch(conn, turned)
     return get(conn, role_key)
 
 
+def check_rename(conn, before: dict | None, wish: Wish) -> None:
+    if before is None or before["status"] != "active" or wish.status != "active":
+        raise HTTPException(422, "name : seulement pour renommer un rôle actif, qui le reste")
+    held = named(conn, wish.name)
+    if held is not None and held["name_key"] != before["name_key"]:
+        how = "s'appelle" if key(held["name"]) == key(wish.name) else "s'est appelé"
+        raise HTTPException(409, f"« {wish.name} » est pris : le rôle « {held['name']} » {how} ainsi, et garde ce nom")
+    check_mods(conn)
+
+
+def check_mods(conn) -> None:
+    """Une session dont le mod ne lit pas `formerNames` tiendrait encore l'ancien nom : pas de renommage tant qu'il en est une ouverte."""
+    late = [f"« {one.get('role') or 'sans rôle'} » ({snap['machine']})" for snap in snapshots(conn) for one in snap["sessions"]
+            if one["open"] and version_of(one.get("mod")) < FOLLOWS_NAMES]
+    if late:
+        most = ", ".join(late[:5]) + (f" et {len(late) - 5} autres" if len(late) > 5 else "")
+        raise HTTPException(409, f"des sessions ouvertes ont une extension trop ancienne pour suivre un nouveau nom : {most} ; "
+                                 "elles la rechargent seules, réessaie ensuite")
+
+
+def version_of(mod: str | None) -> tuple[int, ...]:
+    return tuple(int(part) for part in mod.split(".")) if mod else ()
+
+
+def rename(conn, before: dict, after: dict, author: Author) -> None:
+    """Tout tient déjà à son identifiant. Reste à garder ses noms, et à donner un nouveau repère à ce que les machines ont
+    copié sous l'ancien : sa fiche, ses fils, les rôles sous lui, les listes de sessions."""
+    role_key = after["name_key"]
+    for name in (before["name"], after["name"]):
+        names.add(conn, role_key, name)
+    card = card_of(conn, after)
+    if card is not None:
+        body = names.retitled(card["body"], before["name"], after["name"])
+        if home_of(before) == home_of(after) or body != card["body"]:
+            append(conn, card_text(after), body, author)
+    conn.execute("UPDATE actors SET seq = nextval('yah_seq') WHERE manager_key = %s", (role_key,))
+    conn.execute("UPDATE session_snapshots SET seq = nextval('yah_seq')")
+    lock(conn, "threads")
+    conn.execute("""UPDATE threads t SET seq = nextval('yah_seq')
+                    WHERE t.assignee_key = %(role)s OR t.author_key = %(role)s OR t.dest_key = %(role)s
+                       OR EXISTS (SELECT 1 FROM thread_reads r WHERE r.thread_id = t.id AND r.actor_key = %(role)s)""",
+                 {"role": role_key})
+
+
 def check_archive(conn, active: Chart, before: dict | None, wish: Wish) -> None:
     if before is None:
         raise HTTPException(422, "un rôle se crée actif")
     if wish.is_placed or wish.group != before["group_name"] \
-            or (wish.manager and key(wish.manager)) != before["manager_key"]:
+            or (wish.manager and names.key_of(conn, wish.manager)) != before["manager_key"]:
         raise HTTPException(422, "archiver ne déplace pas : redonner le groupe et le manager du rôle, sans « after »")
     if under := active.under.get(before["name_key"]):
-        names = ", ".join(row["name"] for row in under)
-        raise HTTPException(409, f"« {before['name']} » a des rôles actifs sous lui ({names}) : leur donner d'abord "
+        those = ", ".join(row["name"] for row in under)
+        raise HTTPException(409, f"« {before['name']} » a des rôles actifs sous lui ({those}) : leur donner d'abord "
                                  "un autre manager")
     if opened := open_sessions(conn).get(before["name_key"]):
         where = ", ".join(sorted({one["machine"] for one in opened}))
@@ -219,12 +295,12 @@ def check_archive(conn, active: Chart, before: dict | None, wish: Wish) -> None:
 def open_sessions(conn) -> dict[str, list[dict]]:
     """Clé de rôle → ses sessions ouvertes, avec leur machine ; sans celles qui se disent d'un rôle réservé
     à une autre machine."""
-    reserved = reservations.reserved_roles(conn)
+    reserved, known = reservations.reserved_roles(conn), names.Names(conn)
     found: dict[str, list[dict]] = {}
     for snap in snapshots(conn):
         for one in snap["sessions"]:
             if one["open"] and one.get("role") and not reservations.impostor(one, snap["machine"], reserved):
-                found.setdefault(key(one["role"]), []).append({**one, "machine": snap["machine"]})
+                found.setdefault(known.key(one["role"]), []).append({**one, "machine": snap["machine"]})
     return found
 
 
@@ -237,7 +313,7 @@ def check_home(conn, group: str | None) -> None:
 def check_manager(active: Chart, role_key: str, name: str, manager: str | None) -> str | None:
     if manager is None:
         return None
-    manager_key = key(manager)
+    manager_key = active.keys.get(key(manager), key(manager))
     if manager_key not in active.roles and manager_key != role_key:
         raise HTTPException(422, f"manager inconnu ou archivé : « {manager} »")
     if manager_key == role_key or active.is_above(role_key, manager_key):
@@ -256,7 +332,8 @@ def place(conn, active: Chart, role_key: str, before: dict | None, wish: Wish) -
     elif wish.after is None:
         at = 0
     else:
-        at = next((i for i, row in enumerate(others, 1) if row["name_key"] == key(wish.after)), None)
+        before_it = active.named(wish.after)
+        at = next((i for i, row in enumerate(others, 1) if row is before_it), None)
         if at is None:
             raise HTTPException(422, f"after : « {wish.after} » n'est pas un autre rôle actif du même groupe")
     rank, moved = slot([row["rank"] for row in others], at)
@@ -267,21 +344,21 @@ def place(conn, active: Chart, role_key: str, before: dict | None, wish: Wish) -
 
 def save(conn, role_key: str, name: str, group: str | None, manager_key: str | None, rank: int, status: str,
          author: Author) -> None:
-    """L'état en vigueur (un rôle garde le nom de sa création) et sa ligne d'historique."""
+    """L'état en vigueur et sa ligne d'historique."""
     conn.execute(
         """INSERT INTO actors (name_key, name, group_name, manager_key, rank, status, version,
                                author_machine, author_role, author_session, author_surface)
            VALUES (%s, %s, %s, %s, %s, %s, 1, %s, %s, %s, %s)
-           ON CONFLICT (name_key) DO UPDATE SET group_name = excluded.group_name, manager_key = excluded.manager_key,
+           ON CONFLICT (name_key) DO UPDATE SET name = excluded.name, group_name = excluded.group_name, manager_key = excluded.manager_key,
                rank = excluded.rank, status = excluded.status, version = actors.version + 1,
                seq = nextval('yah_seq'), at = now(), author_machine = excluded.author_machine,
                author_role = excluded.author_role, author_session = excluded.author_session,
                author_surface = excluded.author_surface""",
         (role_key, name, group, manager_key, rank, status, author.machine, author.role, author.session, author.surface))
     conn.execute(
-        """INSERT INTO actor_history (name_key, version, group_name, manager_key, rank, status,
+        """INSERT INTO actor_history (name_key, label, version, group_name, manager_key, rank, status,
                                       author_machine, author_role, author_session, author_surface)
-           SELECT name_key, version, group_name, manager_key, rank, status,
+           SELECT name_key, name, version, group_name, manager_key, rank, status,
                   author_machine, author_role, author_session, author_surface FROM actors WHERE name_key = %s""",
         (role_key,))
 
@@ -296,9 +373,9 @@ def follow(conn, before: dict | None, after: dict, author: Author) -> None:
     card = card_of(conn, before)
     if card is not None:
         if old is not None:
-            append(conn, Text(old, "role", after["name"]), None, author)
+            append(conn, Text(old, "role", after["name"], after["name_key"]), None, author)
         if new is not None:
-            append(conn, Text(new, "role", after["name"]), card["body"], author)
+            append(conn, card_text(after), card["body"], author)
 
 
 def touch(conn, role_keys: list[str]) -> None:

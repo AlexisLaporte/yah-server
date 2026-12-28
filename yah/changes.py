@@ -7,7 +7,7 @@ def of_project(conn, group: str | None) -> list[dict]:
     """[{text, who, at}], du plus récent au plus ancien ; un simple rangement n'y est pas."""
     rows = conn.execute(
         """SELECT * FROM (
-               SELECT h.*, a.name, m.name AS manager_name, lag(h.version) OVER w AS old_version,
+               SELECT h.*, coalesce(h.label, a.name) AS called, m.name AS manager_name, lag(h.label) OVER w AS old_name, lag(h.version) OVER w AS old_version,
                       lag(h.group_name) OVER w AS old_group, lag(h.manager_key) OVER w AS old_manager,
                       lag(h.status) OVER w AS old_status
                FROM actor_history h JOIN actors a ON a.name_key = h.name_key
@@ -15,7 +15,7 @@ def of_project(conn, group: str | None) -> list[dict]:
                WINDOW w AS (PARTITION BY h.name_key ORDER BY h.version)) changed
            WHERE (group_name IS NOT DISTINCT FROM %(group)s OR (old_version IS NOT NULL AND old_group IS NOT DISTINCT FROM %(group)s))
              AND author_surface IS DISTINCT FROM 'conversion'
-           ORDER BY at DESC, version DESC, name LIMIT 50""", {"group": group}).fetchall()
+           ORDER BY at DESC, version DESC, called LIMIT 50""", {"group": group}).fetchall()
     found = [{"text": text, "who": who(row), "at": row["at"]} for row in rows if (text := said(row, group))]
     past = conn.execute(
         """SELECT * FROM (SELECT h.*, lag(status) OVER (ORDER BY version) AS old_status, lag(folder) OVER (ORDER BY version) AS old_folder
@@ -30,9 +30,11 @@ def who(row: dict) -> str:
 
 
 def said(row: dict, group: str | None) -> str:
-    name = row["name"]
+    name = row["called"]
     if row["old_version"] is None:
         return f"{name} créé"
+    if row["old_name"] is not None and row["old_name"] != name:
+        return f"{row['old_name']} renommé {name}"
     if row["status"] != row["old_status"]:
         return f"{name} archivé" if row["status"] == "archived" else f"{name} rouvert"
     if row["group_name"] != row["old_group"]:

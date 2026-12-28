@@ -6,9 +6,9 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse
 
-from .. import gestures, threads, ui_boite, ui_tasks
+from .. import gestures, threads, ui_boite, ui_demands, ui_tasks
 from ..rules import PERSON, Refused
-from ..team import halted, team
+from ..team import team
 from .boite import Fields, back, detail, form, perform, thread_view
 from .edit import Person, person_of, respond, same_origin
 
@@ -19,8 +19,8 @@ router = APIRouter()
 def index(request: Request, case: str = "", person: Person = Depends(person_of)) -> HTMLResponse:
     with request.app.state.pool.connection() as conn:
         rows = threads.select(conn, "t.status = 'ouverte' AND t.assignee_key <> %s", (PERSON,), "t.id")
-        stalled = halted([one for group in team(conn)["groups"] for one in group["roles"]])
-    return respond(ui_tasks.page(person, threads.placed(rows), case, stalled))
+        rests = ui_demands.rests([one for group in team(conn)["groups"] for one in group["roles"]])
+    return respond(ui_tasks.page(person, threads.placed(rows), case, rests))
 
 
 def day_in(fields: Fields, name: str) -> datetime.date | None:

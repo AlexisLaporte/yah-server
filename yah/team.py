@@ -7,12 +7,12 @@ publiées par les machines et les fils (threads.py). Lu par les machines (GET /t
 import time
 
 from . import actors, reservations, threads
+from .names import Names, former
+from .preferences import current
 from .routes.sessions import snapshots
 from .rules import PERSON, key
 
 RESUME = ("sid", "cwd", "closedAt")
-# Au repos depuis ce temps avec une demande en cours : elle est à l'arrêt.
-STALLED_MS = 10 * 60_000
 
 
 def no_threads() -> dict:
@@ -23,18 +23,20 @@ class Roster:
     """Les rôles par clé : les rôles actifs, puis ceux qu'une session ouverte fait apparaître (rangés dans
     le groupe qu'elle déclare, sinon nulle part)."""
 
-    def __init__(self, active: list[dict], cards: set[str]):
+    def __init__(self, active: list[dict], cards: set[str], known: Names):
+        self.known = known
+        bosses = {row["name_key"]: row["name"] for row in active}
         self.roles = {row["name_key"]: self.entry(row["name"], actors.home_of(row), row["rank"], row["version"],
-                                                  row["name_key"] in cards) for row in active}
+                                                  row["name_key"] in cards, former(row), bosses.get(row["manager_key"])) for row in active}
 
     @staticmethod
     def entry(name: str, group: str | None, rank: int | None = None, version: int | None = None,
-              has_card: bool = False) -> dict:
-        return {"role": name, "group": group, "rank": rank, "version": version, "card": has_card,
-                "open": [], "resume": None, "stalledSince": None, **no_threads()}
+              has_card: bool = False, old: list[str] | None = None, manager: str | None = None) -> dict:
+        return {"role": name, "formerNames": old or [], "group": group, "manager": manager, "rank": rank, "version": version, "card": has_card,
+                "open": [], "resume": None, "stalledSince": None, "waitsOn": [], **no_threads()}
 
     def get(self, name: str, group: str | None = None) -> dict:
-        return self.roles.setdefault(key(name), self.entry(name, group))
+        return self.roles.setdefault(self.known.key(name), self.entry(name, group))
 
 
 def activity(session: dict) -> str:
@@ -61,8 +63,15 @@ def role_state(role: dict) -> str | None:
     return "waiting" if role["waitsPerson"]["open"] else "idle"
 
 
+def state_since(role: dict) -> int | None:
+    """Depuis quand il est dans cet état ; fermé, depuis quand il l'est, s'il a tourné ces deux derniers jours."""
+    if role["open"]:
+        return max(map(since, role["open"]))
+    return role["resume"] and role["resume"]["closedAt"]
+
+
 def stalled_since(role: dict, at: int, unsure: set[str]) -> int | None:
-    """Depuis quand sa demande en cours n'avance plus : sa session est au repos depuis dix minutes au moins,
+    """Depuis quand sa demande en cours n'avance plus : sa session est au repos depuis assez longtemps (preferences.py),
     ou fermée (sans date connue, le dernier changement de la demande). None si elle avance, s'il attend la
     personne ou une demande qui le bloque, ou si sa machine est muette (`unsure`) : on ne sait plus ce qu'il fait."""
     if role["now"] is None or role["held"] or key(role["role"]) in unsure:
@@ -70,11 +79,11 @@ def stalled_since(role: dict, at: int, unsure: set[str]) -> int | None:
     if not role["open"]:
         return role["resume"]["closedAt"] if role["resume"] else role["now"]["changedAt"]
     last = max(map(since, role["open"]))
-    return last if role_state(role) == "idle" and at - last >= STALLED_MS else None
+    return last if role_state(role) == "idle" and at - last >= current().restMinutes * 60_000 else None
 
 
 def urgency(role: dict) -> int:
-    """Ce qui attend la personne, au travail, au repos, fermé (lexique du README) : un groupe prend la
+    """Ce qui attend la personne, au travail, au repos, fermé (docs/lexique.md) : un groupe prend la
     place de son rôle le plus pressant. Dans un groupe, les rôles suivent leur rang."""
     state = role_state(role)
     if role["waitsPerson"]["open"] or state == "waiting":
@@ -84,14 +93,9 @@ def urgency(role: dict) -> int:
     return 2 if role["open"] else 3
 
 
-def halted(roles: list[dict]) -> dict[int, int]:
-    """Les demandes en cours à l'arrêt de ces rôles, et depuis quand."""
-    return {one["now"]["id"]: one["stalledSince"] for one in roles if one["now"] and one["stalledSince"]}
-
-
 def team(conn) -> dict:
-    machines = snapshots(conn)
-    roster = Roster(list(actors.chart(conn).roles.values()), set(reservations.card_homes(conn)))
+    machines, known = snapshots(conn), Names(conn)
+    roster = Roster(list(actors.chart(conn).roles.values()), set(reservations.card_homes(conn)), known)
     alone = {"open": [], "waitsPerson": no_threads()["waitsPerson"]}
     # Un rôle archivé n'est pas dans l'équipe : une session ouverte à son nom, ou ce qu'il attend encore
     # de la personne, se montrent sans rôle, pour ne pas disparaître.
@@ -104,7 +108,7 @@ def team(conn) -> dict:
                 if not reservations.impostor(one, m["machine"], reserved)]
     for machine, one in sessions:
         if one["open"]:
-            where = alone if not one.get("role") or key(one["role"]) in archived else roster.get(one["role"], one.get("group"))
+            where = alone if not one.get("role") or known.key(one["role"]) in archived else roster.get(one["role"], one.get("group"))
             where["open"].append({**one, "machine": machine})
     for actor_key, counted in threads.tally(conn).items():
         if actor_key in roster.roles:
@@ -112,11 +116,14 @@ def team(conn) -> dict:
         elif actor_key != PERSON:
             for one in ("open", "blocking"):
                 alone["waitsPerson"][one] += counted["waitsPerson"][one]
+    for actor_key, names in threads.awaited(conn).items():
+        if actor_key in roster.roles:
+            roster.roles[actor_key]["waitsOn"] = names
     for machine, one in sessions:
-        found = roster.roles.get(key(one["role"])) if one.get("role") else None
+        found = roster.roles.get(known.key(one["role"])) if one.get("role") else None
         if found and not found["open"] and not one["open"] and one.get("closedAt") \
                 and (found["resume"] is None or one["closedAt"] > found["resume"]["closedAt"]):
-            found["resume"] = {"machine": machine, **{k: one.get(k) for k in RESUME}}
+            found["resume"] = {"machine": machine, **{k: one.get(k) for k in RESUME}, "resumable": one.get("resumable") is not False}
     at = int(time.time() * 1000)
     # Les rôles qu'une machine muette disait ouverts : elle ne les a pas dits fermés.
     mute = {m["machine"] for m in machines if m["stale"]}
@@ -125,6 +132,7 @@ def team(conn) -> dict:
     for one in roster.roles.values():
         one["stalledSince"] = stalled_since(one, at, unsure)
         del one["held"]
+        one["state"], one["since"] = role_state(one) or "closed", state_since(one)
         one["open"].sort(key=lambda s: s["machine"])
         by_group.setdefault(one["group"], []).append(one)
     # Les rôles sans rang (une session ouverte sous un nom que yah ne connaît pas) viennent après.

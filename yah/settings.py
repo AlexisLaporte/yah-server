@@ -4,10 +4,14 @@ un yah mal réglé ne démarre pas, et dit tout ce qui manque.
 YAH_ORIGIN          l'adresse publique, sans barre finale (https://yah.exemple.org) : seule origine admise des formulaires
 YAH_WORKSPACE_ROOT  le dossier où vivent les projets, le même sur chaque machine (/data/, /home/moi/projets/)
 YAH_TIMEZONE        le fuseau des dates affichées (Europe/Paris)
+
+Un espace (space.py) peut avoir son propre dossier et son propre fuseau : les siens passent devant.
 """
 import os
 from functools import cache
 from zoneinfo import ZoneInfo
+
+from .space import here
 
 NAMES = ("YAH_ORIGIN", "YAH_WORKSPACE_ROOT", "YAH_TIMEZONE")
 
@@ -30,16 +34,22 @@ def origin() -> str:
     return value
 
 
-@cache
 def workspace_root() -> str:
-    value = os.environ["YAH_WORKSPACE_ROOT"]
+    return here().workspace_root or checked_root(os.environ["YAH_WORKSPACE_ROOT"])
+
+
+def checked_root(value: str) -> str:
     if not value.startswith("/") or value.strip("/") == "":
         raise RuntimeError(f"YAH_WORKSPACE_ROOT : un dossier absolu, autre que la racine, pas {value!r}")
     return value.rstrip("/") + "/"
 
 
-@cache
 def timezone() -> ZoneInfo:
+    return here().timezone or installed_timezone()
+
+
+@cache
+def installed_timezone() -> ZoneInfo:
     try:
         return ZoneInfo(os.environ["YAH_TIMEZONE"])
     except (KeyError, ValueError) as error:

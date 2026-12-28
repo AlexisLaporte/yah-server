@@ -1,0 +1,3 @@
+yah/static/app/** linguist-generated -diff
+site/src/api/schema.ts linguist-generated
+site/pnpm-lock.yaml linguist-generated -diff

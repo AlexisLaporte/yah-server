@@ -1,5 +1,5 @@
 """Le rendu HTML de la boîte de la personne (routes/boite.py) : mêmes règles que ui.py, tout est
-échappé, aucun script ; noms et signes : lexique du README."""
+échappé, aucun script ; noms et signes : docs/lexique.md."""
 from .rules import PERSON
 from .threads import is_asked
 from .ui import actor, ago, esc, moment, note, number, shell
@@ -79,7 +79,7 @@ def index(person, waiting: list[dict], paused: dict | None, message: str = "", p
 
 def arranged(detail: dict) -> str:
     """Un rangement : l'étoile, ou ce qu'un autre que le porteur a changé."""
-    if "reminder" in detail:
+    if detail.keys() & {"reminder", "done", "stuck", "late"}:
         # Son texte le dit.
         return ""
     if "starred" in detail:
@@ -109,7 +109,7 @@ def gesture_of(one: dict) -> str:
 
 def said(one: dict, is_first: bool) -> str:
     """Un message du fil ; l'auteur et l'heure du premier sont dans l'en-tête de la page."""
-    who = "yah" if one["author"] is None and one["channel"] in ("conversion", "rappel") else actor(one["author"])
+    who = "yah" if one["author"] is None and one["channel"] in ("conversion", "rappel", "etapes") else actor(one["author"])
     meta = "" if is_first else (f'<p class="small muted" style="margin: 0 0 4px">'
                                 f'{esc(" · ".join(filter(None, (who, gesture_of(one), ago(one["at"])))))}</p>')
     text = (f'<div style="white-space: pre-wrap; font-size: 15px; line-height: 1.6">{esc(one["text"])}</div>'
@@ -118,10 +118,12 @@ def said(one: dict, is_first: bool) -> str:
     return f"<div{line}>{meta}{text}</div>"
 
 
-def thread_page(person, one: dict, message: str = "", draft: str = "", trail: str = "", facts: str = "", star: str = "", when: str = "", style: str = "") -> str:
-    """Un fil avec ses messages, et ce que la personne peut y faire : rien, dans un échange entre deux rôles.
+def thread_page(person, one: dict, message: str = "", draft: str = "", trail: str = "", facts: str = "", star: str = "", when: str = "", style: str = "",
+                session: str = "") -> str:
+    """Un fil avec ses messages, et ce que la personne peut y faire : écrire, dans toute demande ouverte.
     `trail` : d'où l'on vient, sinon la boîte ; `facts` : où en est la demande, `star` : le bouton de
-    son étoile (ui_demands), `when` : quand la faire (ui_tasks), et son `style`."""
+    son étoile (ui_demands), `when` : quand la faire (ui_tasks), et son `style` ;
+    `session` : celle de son porteur, à ouvrir (ui_equipe)."""
     page = "equipe" if trail else "boite"
     asked, sign = is_asked(one), sign_of(one)
     state = "attend ta réponse" if asked else STATUS_LABELS.get(one["status"], "")
@@ -133,7 +135,7 @@ def thread_page(person, one: dict, message: str = "", draft: str = "", trail: st
             f'<div style="display: flex; flex-direction: column; gap: 8px; align-items: flex-start">{chip}'
             f'<h1>{esc(one["subject"])}</h1><p class="small muted" style="margin: 0">'
             f'{number(one)} · {esc(actor(one["author"]))}{esc(where)} · {esc(ago(one["at"]))}</p>'
-            f'{f"<p class=\"small muted\" style=\"margin: 0\">{facts}</p>" if facts else ""}{star}</div>{message}{when}'
+            f'{f"<p class=\"small muted\" style=\"margin: 0\">{facts}</p>" if facts else ""}{session}{star}</div>{message}{when}'
             f'{said(first, True)}{"".join(said(m, False) for m in rest)}')
     action, seen = f"/boite/{one['id']}", f'<input type="hidden" name="upTo" value="{one["last"]["id"]}">'
     title = f"{one['subject']} · yah"
@@ -164,7 +166,9 @@ def thread_page(person, one: dict, message: str = "", draft: str = "", trail: st
 
 def gesture_left(one: dict) -> tuple[str, str, str] | None:
     """(geste, titre, bouton) de ce que la personne peut encore écrire dans un fil qui n'attend pas sa réponse ;
-    None si elle n'y prend pas part."""
+    None si elle n'a rien à y écrire."""
+    if one["kind"] == "demande" and one["status"] == "ouverte" and one["assignee"] != PERSON:
+        return "message", f"Écrire à {actor(one['assignee'])} sur cette tâche", "Envoyer"
     if all(reader["actor"] != PERSON for reader in one["readers"]):
         return None
     if one["status"] == "ouverte" or (one["kind"] == "info" and (one["to"] or {}).get("actor") == PERSON):
@@ -188,4 +192,4 @@ def field(person, action: str, seen: str, draft: str, label: str, buttons: str) 
 
 def done(code: str) -> str:
     return note("good", {"reponse": "Réponse envoyée.", "message": "Message envoyé.", "close": "Fermé.", "rouvrir": "Envoyé.",
-                         "lu": "Marqué lu.", "quand": "Enregistré.", "pause": "Pause posée.", "reprise": "Remise reprise."}.get(code, "Fait.")) if code else ""
+                         "lu": "Marqué lu.", "quand": "Enregistré.", "etape": "Étape ajoutée.", "passer": "Passée : son nouveau porteur l'a en « maintenant ».", "pause": "Pause posée.", "reprise": "Remise reprise."}.get(code, "Fait.")) if code else ""

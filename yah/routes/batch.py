@@ -7,7 +7,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .. import texts
 from ..auth import Author, author_of
-from ..documents import Text, lock, public
+from ..documents import Text, public
+from ..locks import lock
 from ..rules import Refused
 
 router = APIRouter()
@@ -52,6 +53,7 @@ def batch(payload: Batch, request: Request, author: Author = Depends(author_of))
         wanted.append(text)
     rows = []
     with request.app.state.pool.connection() as conn, conn.transaction():
+        wanted = [texts.resolve(conn, text) for text in wanted]
         # Tous les verrous d'abord : deux lots croisés ne s'attendent pas l'un l'autre.
         lock(conn, *(text.lock for text in wanted))
         for rank, (one, text) in enumerate(zip(payload.writes, wanted), 1):

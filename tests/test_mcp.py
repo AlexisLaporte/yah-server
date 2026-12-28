@@ -78,7 +78,7 @@ def test_the_agent_works_in_the_name_of_its_role(agent, machines):
     laptop = machines["portable"]
     number = start(laptop, "yah codex")["id"]
     text, is_refused = said(agent("tools/call", {"name": "task", "arguments": {"action": "list"}}))
-    assert f"n° {number}, demande de « yah cto »" in text and not is_refused
+    assert f"à lire : n° {number} « Sujet », de « yah cto »" in text and not is_refused
     assert "corps" in said(agent("tools/call", {"name": "send", "arguments": {"action": "read", "id": number}}))[0]
     said(agent("tools/call", {"name": "task", "arguments": {"action": "update", "id": number, "status": "completed", "result": "Fait."}}))
     assert views(laptop, "yah codex")["news"] == [] and views(laptop, "yah cto")["news"] == [number]

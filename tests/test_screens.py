@@ -1,41 +1,178 @@
-"""La copie d'écran d'une session : seulement pendant que la personne la regarde, et pour elle seule."""
+"""L'écran d'une session en direct : seulement pendant que la personne le regarde, et pour elle seule."""
+import asyncio
+import json
+
+import pytest
+from pydantic import ValidationError
+from starlette.websockets import WebSocketDisconnect
 from test_equipe import as_person
 from test_sessions import publish, session
-from yah.screens import MASK, WATCH_S, Screens, masked
+
+from yah.mask import MASK, masked
+from yah.direct import Direct, Refused, Screen, Talk, Turn, Unsaid
+from yah.routes import screens
+
+ROUTE = "/machines/serveur/screens/live"
 
 
-def test_a_screen_is_taken_only_while_she_looks(app_client, machines):
+def screen(*lines: str, sid: str = "s", cols: int = 20, rows: int = 5, **more) -> Screen:
+    return Screen(sid=sid, cols=cols, rows=rows, lines=list(lines), **more)
+
+
+async def yes() -> bool:
+    return True
+
+
+async def after(flow) -> tuple[str, dict]:
+    async for said in flow:
+        if said.startswith("event: "):
+            name, data = said.strip().split("\n")
+            return name.removeprefix("event: "), json.loads(data.removeprefix("data: "))
+    raise AssertionError("le flux s'est fermé")
+
+
+def test_a_page_gets_the_whole_screen_then_changed_lines_only():
+    async def run():
+        direct = Direct()
+        link = direct.join("serveur")
+        flow = direct.watch("serveur", "s", yes)
+        assert await after(flow) == ("absent", {"why": "wait"}) and direct.watched("serveur") == ["s"] and link.changed.is_set()
+        direct.take("serveur", screen("un", "deux", cursor=[2, 1]))
+        name, first = await after(flow)
+        assert name == "screen" and first == {"whole": True, "cols": 20, "rows": 5, "cursor": [2, 1], "lines": {"0": "un", "1": "deux"}}
+        # Une page lente ne reçoit que le dernier écran.
+        direct.take("serveur", screen("un", "raté"))
+        direct.take("serveur", screen("un", "", "trois"))
+        assert (await after(flow))[1] == {"whole": False, "cols": 20, "rows": 5, "cursor": None, "lines": {"1": "", "2": "trois"}}
+        # Une autre page de la même session commence par l'écran entier ; une autre taille aussi.
+        other = direct.watch("serveur", "s", yes)
+        assert (await after(other))[1]["lines"] == {"0": "un", "1": "", "2": "trois"}
+        direct.take("serveur", screen("un", cols=30))
+        assert (await after(flow))[1]["whole"] and (await after(other))[1]["cols"] == 30
+        direct.take("serveur", Refused(sid="s", refused="setting"))
+        assert await after(flow) == ("absent", {"why": "setting"})
+        await other.aclose()
+        assert direct.watched("serveur") == ["s"]
+        await flow.aclose()
+        # Plus personne : rien ne reste, et un écran en retard n'est pas pris.
+        direct.take("serveur", screen("tard"))
+        assert direct.watched("serveur") == [] and not direct.states and not direct.viewers
+    asyncio.run(run())
+
+
+def test_a_lost_machine_takes_its_screens_away():
+    async def run():
+        direct = Direct()
+        flow = direct.watch("serveur", "s", yes)
+        assert await after(flow) == ("absent", {"why": "offline"})
+        old = direct.join("serveur")
+        assert await after(flow) == ("absent", {"why": "wait"})
+        new = direct.join("serveur")
+        assert old.replaced.is_set() and new.changed.is_set()
+        direct.leave("serveur", old)
+        direct.take("serveur", screen("un"))
+        assert (await after(flow))[0] == "screen"
+        direct.leave("serveur", new)
+        assert await after(flow) == ("absent", {"why": "offline"}) and not direct.states
+        await flow.aclose()
+    asyncio.run(run())
+
+
+def test_the_flow_ends_when_she_may_no_longer_look():
+    async def run():
+        direct = Direct()
+
+        async def no() -> bool:
+            return False
+        said = [one async for one in direct.watch("serveur", "s", no, beat=0.02)]
+        assert said[-1] == ": là\n\n" and not direct.viewers
+        assert [one async for one in direct.watch("serveur", "s", yes, beat=0.02, life=0.1)] and not direct.viewers
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("line", ["\x1b]52;c;eA==\x07", "\x1b]8;;https://a.b\x1b\\lien", "\x1b[2J", "\x1b[6n", "a\nb", "\x9b31m"])
+def test_only_text_and_colours_pass(line):
+    screen("\x1b[1;38;2;1;2;3mok\x1b[0m")
+    with pytest.raises(ValidationError):
+        screen(line)
+
+
+def test_only_the_machine_of_the_token_connects(app_client, machines, monkeypatch):
+    monkeypatch.setattr(screens, "REPEAT_S", 0.05)
     vps, portable = machines["serveur"], machines["portable"]
-    shown, hidden = session("yah cto", terminal={"kind": "tmux", "session": "yah cto"}), session("yah client")
-    publish(vps, shown, hidden)
-    route, page = f"/machines/serveur/screens/{shown['sid']}", f"/ecran/{shown['sid']}"
-    assert vps.call("GET", "/machines/serveur/screens").json() == {"watched": []}
-    assert vps.call("PUT", route, json={"text": "x"}).status_code == 409
-    first = app_client.get(page, headers=as_person())
-    assert first.status_code == 200 and "quelques secondes" in first.text and 'http-equiv="refresh"' in first.text
-    assert vps.call("GET", "/machines/serveur/screens").json() == {"watched": [shown["sid"]]}
-    assert vps.call("PUT", route, json={"text": "$ ls <b>\nghp_" + "a" * 36}).status_code == 204
-    text = app_client.get(page, headers=as_person()).text
-    assert "$ ls &lt;b&gt;" in text and MASK in text and "ghp_" not in text
-    # Une autre machine ne la voit ni ne l'écrit ; aucune machine ne lit la page.
-    assert portable.call("GET", "/machines/serveur/screens").status_code == 403
-    assert portable.call("PUT", route, json={"text": "x"}).status_code == 403
-    assert portable.call("PUT", route.replace("serveur", "portable"), json={"text": "x"}).status_code == 409
-    assert vps.call("GET", page).status_code == 403 and app_client.get(page).status_code == 401
-    # Sans terminal connu, ou fermée : rien à copier. Une page oubliée s'arrête.
-    assert app_client.get(f"/ecran/{hidden['sid']}", headers=as_person()).status_code == 404
-    over = app_client.get(f"{page}?depuis=1", headers=as_person()).text
-    assert "Reprendre" in over and 'http-equiv="refresh"' not in over
+
+    def refused(headers: dict) -> bool:
+        try:
+            with app_client.websocket_connect(ROUTE, headers=headers):
+                return False
+        except WebSocketDisconnect as error:
+            return error.code == screens.DENIED
+    assert refused({}) and refused(portable.headers()) and refused(as_person())
+    assert refused({**vps.headers(), "Origin": "https://yah.test"})
+    with app_client.websocket_connect(ROUTE, headers=vps.headers()) as socket:
+        assert [socket.receive_json() for _ in range(3)] == [{"watch": []}] * 3
+        socket.send_json({"sid": "s", "touches": "ls"})
+        with pytest.raises(WebSocketDisconnect) as closed:
+            while True:
+                socket.receive_json()
+        assert closed.value.code == screens.UNREADABLE
 
 
-def test_nothing_is_kept_once_the_page_is_closed():
-    now = [0.0]
-    screens = Screens(clock=lambda: now[0])
-    screens.watch("s", "serveur")
-    assert screens.put("s", "serveur", "écran") and screens.watch("s", "serveur").text == "écran"
-    now[0] += WATCH_S + 1
-    assert screens.watched("serveur") == [] and screens.kept == {} and not screens.put("s", "serveur", "x")
-    assert screens.watch("s", "serveur").text is None
+def test_the_link_is_renewed(app_client, machines, monkeypatch):
+    monkeypatch.setattr(screens, "LIFE_S", 0.05)
+    with app_client.websocket_connect(ROUTE, headers=machines["serveur"].headers()) as socket:
+        with pytest.raises(WebSocketDisconnect) as closed:
+            while True:
+                socket.receive_json()
+        assert closed.value.code == screens.AGAIN
+
+
+def test_only_she_opens_the_screen_of_an_open_session(app_client, machines):
+    vps = machines["serveur"]
+    shown = session("yah cto", terminal={"kind": "tmux", "session": "yah cto"})
+    publish(vps, shown)
+    route = f"/api/sessions/{shown['sid']}/screen"
+    assert vps.call("GET", route).status_code == 403 and app_client.get(route).status_code == 401
+    assert app_client.get("/api/sessions/inconnue/screen", headers=as_person()).status_code == 404
+    assert app_client.get(f"/ecran/{shown['sid']}", headers=as_person()).status_code == 200
+
+
+def said_in(*texts: str) -> Talk:
+    return Talk(sid="s", turns=[Turn(who="session", text=one) for one in texts])
+
+
+def test_a_conversation_flows_beside_the_screen():
+    async def run():
+        direct = Direct()
+        link = direct.join("serveur", has_talks=True)
+        flow = direct.watch("serveur", "s", yes, kind="talk")
+        assert await after(flow) == ("absent", {"why": "wait"}) and link.changed.is_set()
+        # Regarder la conversation ne montre pas l'écran, ni l'inverse.
+        assert direct.watched("serveur", "talk") == ["s"] and direct.watched("serveur") == []
+        assert not direct.take("serveur", screen("un")) and direct.take("serveur", said_in("Bonjour"))
+        assert await after(flow) == ("talk", {"turns": [{"who": "session", "text": "Bonjour", "at": None}]})
+        direct.take("serveur", Unsaid(sid="s", unsaid="setting"))
+        assert await after(flow) == ("absent", {"why": "setting"})
+        direct.leave("serveur", link)
+        # Sans ce programme, l'extension peut encore l'envoyer ; une connexion pour l'écran seul n'y touche pas.
+        assert await after(flow) == ("absent", {"why": "wait"}) and direct.take("serveur", said_in("Encore"))
+        assert (await after(flow))[0] == "talk"
+        direct.leave("serveur", direct.join("serveur"))
+        assert direct.states
+        await flow.aclose()
+        assert not direct.states and not direct.viewers and not direct.take("serveur", said_in("tard"))
+    asyncio.run(run())
+
+
+def test_a_machine_that_knows_conversations_is_told_which(app_client, machines):
+    vps = machines["serveur"]
+    with app_client.websocket_connect(f"{ROUTE}?talks=1", headers=vps.headers()) as socket:
+        assert socket.receive_json() == {"watch": [], "talks": []}
+        socket.send_json({"sid": "s", "turns": [{"who": "tool", "text": "x"}]})
+        with pytest.raises(WebSocketDisconnect) as closed:
+            while True:
+                socket.receive_json()
+        assert closed.value.code == screens.UNREADABLE
 
 
 def test_known_secrets_are_masked():

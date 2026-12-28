@@ -17,3 +17,25 @@ jobs:
       - run: uv run --frozen pytest -q
       - name: requirements.lock suit uv.lock
         run: uv export --frozen --no-dev --no-emit-project --format requirements-txt | diff <(grep -v '^#' requirements.lock) <(grep -v '^#')
+  site:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: site/.node-version
+      - run: corepack enable && uv sync --frozen
+      - working-directory: site
+        run: pnpm install --frozen-lockfile && pnpm types && pnpm check && pnpm test && pnpm build
+      - name: les types et le site construit suivent les sources
+        run: test -z "$(git status --porcelain)" || { git status --short; exit 1; }
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: docker build -q -t yah . && docker run --rm yah python -c "import yah.app"

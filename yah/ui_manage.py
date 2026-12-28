@@ -1,12 +1,15 @@
 """Le rendu HTML des pages de gestion (routes/manage.py) : un projet, un rôle, archiver, rouvrir. Mêmes
-règles que ui.py : tout est échappé, aucun script ; noms, signes et couleurs : lexique du README."""
+règles que ui.py : tout est échappé, aucun script ; noms, signes et couleurs : docs/lexique.md."""
+import urllib.parse
+
 from . import settings
 from .changes import who
 from .models import model_for
+from .names import former
 from .rules import TRANSVERSE, key
 from .team import since
-from .ui import age, author, crumbs, esc, group_label, link, moment, project_link, role_link, shell, when
-from .ui_demands import excerpt, of_role, queued, view
+from .ui import age, author, crumbs, esc, group_label, link, moment, number, project_link, role_link, shell, when
+from .ui_demands import excerpt, of_role, queued, rest_said, view
 from .ui_tasks import STYLE as MATRIX
 from .ui_equipe import CSS as TEAM_CSS
 from .ui_equipe import NEVER, STATES, asked_by, columns, join_command, open_links, resume_command, role_row, said_of, shown_on, state_of, tabs
@@ -66,7 +69,7 @@ def managers(chart, group: str | None, chosen: str, but: str = "") -> str:
 def in_tree(chart, group: str | None, roles: list[dict]) -> list[tuple[dict, int]]:
     """Les rôles du projet dans l'ordre de l'arbre ; ceux que yah ne connaît que par une session, à la fin."""
     shown = {key(one["role"]): one for one in roles}
-    found = [(shown.pop(row["name_key"]), depth) for row, depth in chart.in_order(group) if row["name_key"] in shown]
+    found = [(shown.pop(key(row["name"])), depth) for row, depth in chart.in_order(group) if key(row["name"]) in shown]
     return found + [(one, 0) for one in shown.values()]
 
 
@@ -230,6 +233,26 @@ def new_role(person, group: str, chart, name: str = "", manager: str = "", note:
     return page("Ajouter un rôle", person, body, narrow=True)
 
 
+def crew_block(row: dict, chart) -> str:
+    """Les rôles qu'il dirige, et de quoi en placer ou en créer un sous lui : c'est ce qui fait un sous-manager."""
+    name, own = row["name"], chart.under.get(row["name_key"], [])
+    links = " · ".join(f'<a href="{esc(role_link(one["name"]))}">{esc(one["name"])}</a>' for one in own)
+    free = [(one["name"], f"{one['name']} · {'sous ' + one['manager_name'] if one['manager_name'] else 'sans manager'}")
+            for one in chart.of_group(row["group_name"])
+            if one["name_key"] != row["name_key"] and one["manager_key"] != row["name_key"] and not chart.is_above(one["name_key"], row["name_key"])]
+    put = (f'<details><summary><span>Placer un rôle sous lui</span><span class="small muted">du même projet ›</span></summary>'
+           f'<form class="stack" method="post" action="{esc(role_link(name))}/equipe">{select("member", "Rôle", options(free, ""))}'
+           f'<p class="small muted" style="margin: 0">Ses tâches, sa fiche et sa session ne changent pas.</p>'
+           f'<div><button class="btn" type="submit">Placer sous « {esc(name)} »</button></div></form></details>') if free else ""
+    new = f'{project_link(row["group_name"] or TRANSVERSE)}/role?manager={urllib.parse.quote(name)}'
+    return (f'<section class="stack"><h2 class="label" style="margin: 0">Son équipe</h2>'
+            f'<p class="{"" if own else "muted"}" style="margin: 0">{links or "Aucun rôle sous lui."}</p>{put}'
+            f'<a class="small" style="font-weight: 600" href="{esc(new)}">Créer un rôle sous lui ›</a></section>')
+
+
+LOST = "Sa conversation n'est plus sur le disque : le rôle repartira d'une session neuve."
+
+
 def session_block(found: dict) -> str:
     if found["open"]:
         items = "".join(
@@ -238,9 +261,28 @@ def session_block(found: dict) -> str:
             f'<span class="actions">{open_links(one)}{f"<code class=\"cmd\">{esc(join_command(one))}</code>" if join_command(one) else ""}</span></li>' for one in found["open"])
         return f'<section><h2 class="label">Session</h2><ul class="items">{items}</ul></section>'
     if found["resume"]:
+        command = resume_command(found["resume"])
+        how = f'<code class="cmd">{esc(command)}</code>' if command else f'<p class="small muted">{LOST}</p>'
         return (f'<section><h2 class="label">Dernière session</h2><p class="small muted">{esc(found["resume"]["machine"])} · fermée '
-                f'{esc(moment(found["resume"]["closedAt"]))}</p><code class="cmd">{esc(resume_command(found["resume"]))}</code></section>')
+                f'{esc(moment(found["resume"]["closedAt"]))}</p>{how}</section>')
     return f'<section><h2 class="label">Session</h2><p class="small muted">{NEVER}</p></section>'
+
+
+def write_block(person, name: str, mine: dict, about: str = "", draft: str = "") -> str:
+    """Écrire au rôle : sur une de ses tâches ouvertes, ou pour lui en donner une nouvelle."""
+    listed = [(str(one["id"]), f"{number(one)} · {excerpt(one['subject'], 70)}") for one in open_tasks(mine)]
+    which = select("about", "À propos de", options([("", "Une nouvelle tâche"), *listed], about))
+    return (f'<section><h2 class="label">Écrire à {esc(name)}</h2>'
+            f'<form class="stack" method="post" action="{esc(role_link(name))}/message">{which}'
+            f'<textarea class="field" name="text" rows="4" required aria-label="Message" style="font-size: 15px">\n{esc(draft)}</textarea>'
+            f'<div class="actions"><button class="btn primary" type="submit">Envoyer</button>'
+            f'<span class="small muted">Signé {esc(person.name)} (page). Sa réponse arrive dans ta boîte.</span></div></form></section>')
+
+
+def open_tasks(mine: dict) -> list[dict]:
+    """Ce qu'un rôle porte et n'a pas fini, dans l'ordre de ses files."""
+    found = {one["id"]: one for place in ("now", "later", "news") for one in mine[place]}
+    return [one for one in found.values() if one["kind"] == "demande" and one["status"] == "ouverte" and key(one["assignee"]) == key(mine["role"])]
 
 
 def card_block(row: dict, group: str, card: dict | None) -> str:
@@ -254,8 +296,29 @@ def card_block(row: dict, group: str, card: dict | None) -> str:
     return f'<section><div class="line" style="align-items: baseline"><h2 class="label">Fiche</h2>{edit}</div>{shown}{hint}</section>'
 
 
+def name_block(row: dict, citing: list[dict]) -> str:
+    """Son nom, ses anciens noms, et les textes qui en citent encore un. Un rôle archivé ne se renomme pas."""
+    name, old = row["name"], former(row)
+    was = (f'<p class="small muted" style="margin: 0">Anciens noms, qui mènent toujours ici : {esc(", ".join(old))}.</p>' if old else "")
+    texts = "".join(f'<li><a href="{esc(link(one["group"], one["kind"], one["name"]))}">{esc(cited_text(one))}</a></li>' for one in citing)
+    left = (f'<div class="small"><p class="muted" style="margin: 0">Ces textes citent encore un ancien nom, à corriger :</p>'
+            f'<ul style="margin: 4px 0 0">{texts}</ul></div>' if texts else "")
+    form = ""
+    if row["status"] == "active":
+        form = (f'<details><summary><span>Renommer ce rôle</span><span class="small muted">tout le suit ›</span></summary>'
+                f'<form class="stack" method="post" action="{esc(role_link(name))}/nom">{hidden("version", row["version"])}'
+                f'<label>Nouveau nom<input type="text" name="name" value="{esc(name)}" maxlength="80" required></label>'
+                f'<p class="small muted" style="margin: 0">Ses tâches, ses messages, sa fiche et sa session le suivent.</p>'
+                f'<div><button class="btn" type="submit">Renommer</button></div></form></details>')
+    return f'<section class="stack"><h2 class="label" style="margin: 0">Nom</h2>{form}{was}{left}</section>' if form or was else ""
+
+
+def cited_text(one: dict) -> str:
+    return f"Fiche de {one['name']}" if one["kind"] == "role" else f"{'Brief' if one['kind'] == 'brief' else 'En cours'} de {one['group']}"
+
+
 def role(person, row: dict, chart, found: dict | None, card: dict | None, mine: dict,
-         closed: list[dict], groups: list[str], note: str) -> str:
+         closed: list[dict], groups: list[str], citing: list[dict], note: str, about: str = "", draft: str = "") -> str:
     name, group = row["name"], row["group_name"] or TRANSVERSE
     is_active = row["status"] == "active"
     if is_active:
@@ -289,9 +352,13 @@ def role(person, row: dict, chart, found: dict | None, card: dict | None, mine: 
                    f' Tu peux le rouvrir.</p>'
                    f'<div><button class="btn danger" type="submit">Archiver « {esc(name)} »</button></div></form></details>')
         archive = f'<section><h2 class="label">Archiver</h2>{gesture}</section>'
-    main = (session_block(found) if is_active else "") + of_role(row["name"], mine, closed, found and found["stalledSince"])
+    led = len(chart.under.get(row["name_key"], []))
+    rank = "".join([f' · sous <a href="{esc(role_link(boss))}">{esc(boss)}</a>' if boss else "",
+                    f" · dirige {plural(led, 'rôle')}" if led else ""]) if is_active else ""
+    main = ((session_block(found) + write_block(person, name, {**mine, "role": name}, about, draft) if is_active else "")
+            + of_role(row["name"], mine, closed, rest_said(found) if found else ""))
     body = (f'{crumbs(("Équipe", "/equipe"), (group_label(group), project_link(group)), (name, None))}<div><h1>{esc(name)}</h1>'
-            f'<p class="lead">{lead}</p></div>{note}'
+            f'<p class="lead">{lead}{rank}</p></div>{note}'
             f'<div class="split"><div class="main stack" style="gap: 28px">{main}</div>'
-            f'<aside class="stack" style="gap: 28px; flex-basis: 300px">{card_block(row, group, card)}{place}{archive}</aside></div>')
+            f'<aside class="stack" style="gap: 28px; flex-basis: 300px">{card_block(row, group, card)}{crew_block(row, chart) if is_active else ""}{place}{name_block(row, citing)}{archive}</aside></div>')
     return page(name, person, body)

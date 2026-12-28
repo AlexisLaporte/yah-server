@@ -24,11 +24,13 @@ def group_machine(conn, group: str) -> str | None:
 
 
 def reserved_roles(conn) -> dict[str, tuple[str, str]]:
-    """Clé de rôle → (groupe réservé, machine), pour chaque rôle d'un groupe réservé, archivé ou non,
-    avec ou sans fiche."""
-    return {row["name_key"]: (row["group_name"], row["machine"]) for row in conn.execute(
-        """SELECT a.name_key, r.group_name, r.machine FROM group_reservations r
-           JOIN actors a ON a.group_name = r.group_name""").fetchall()}
+    """Clé d'un nom, actuel ou ancien → (groupe réservé, machine), pour chaque rôle d'un groupe réservé, archivé ou
+    non, avec ou sans fiche : se dire de son ancien nom ne contourne pas la réservation."""
+    return {key(row["name"]): (row["group_name"], row["machine"]) for row in conn.execute(
+        """SELECT named.name, r.group_name, r.machine FROM group_reservations r
+           JOIN actors a ON a.group_name = r.group_name
+           JOIN (SELECT name_key AS actor_key, name FROM actors
+                 UNION SELECT actor_key, name FROM actor_names) named ON named.actor_key = a.name_key""").fetchall()}
 
 
 def card_homes(conn) -> dict[str, str]:
@@ -49,9 +51,9 @@ def check_group(conn, group: str, machine: str) -> None:
                                  "ses textes ne s'écrivent que depuis elle")
 
 
-def check_role(conn, role_key: str, role: str, machine: str) -> None:
+def check_role(conn, role: str, machine: str) -> None:
     """Rien ne se fait au nom d'un rôle réservé depuis une autre machine."""
-    held = reserved_roles(conn).get(role_key)
+    held = reserved_roles(conn).get(key(role))
     if held is not None and machine not in (held[1], BROWSER):
         raise HTTPException(403, f"le rôle « {role} » appartient au groupe « {held[0]} », réservé à la machine "
                                  f"« {held[1]} » : rien ne se fait en son nom depuis une autre machine")

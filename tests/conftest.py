@@ -20,10 +20,12 @@ import pytest
 import uvicorn
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from fastapi.testclient import TestClient
+from psycopg.rows import dict_row
 from py_vapid import b64urlencode
 
 os.environ.update(YAH_ORIGIN="https://yah.test", YAH_WORKSPACE_ROOT="/data", YAH_TIMEZONE="Europe/Paris")
 
+from yah import commons, grants
 from yah.access import Access
 from yah.app import create_app
 from yah.auth import new_token, token_digest
@@ -81,6 +83,19 @@ def database(server, database_name) -> str:
 def app_database(server, database_name) -> str:
     """L'URL du rôle applicatif, celle du service."""
     return f"postgresql://yah_app@/{database_name}?host={server['sock']}"
+
+
+@pytest.fixture
+def commons_db(server):
+    """Le commun, joint sous le rôle du service, qui n'a que ses droits."""
+    name = f"c_{uuid.uuid4().hex[:12]}"
+    with psycopg.connect(server["admin"], autocommit=True) as admin:
+        admin.execute(f"CREATE DATABASE {name} OWNER yah_owner")
+    with psycopg.connect(f"postgresql://yah_owner@/{name}?host={server['sock']}") as owner:
+        migrate(owner, "yah_app", commons.SCHEMA)
+        assert grants.check(owner, "yah_app", commons.SCHEMA.tables, commons.SCHEMA.sequences) == (set(), set())
+    with psycopg.connect(f"postgresql://yah_app@/{name}?host={server['sock']}", row_factory=dict_row, autocommit=True) as opened:
+        yield opened
 
 
 # Cloudflare Access simulé : une clé RSA de test, et l'assertion qu'Access ajouterait.

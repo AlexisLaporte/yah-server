@@ -2,7 +2,7 @@
 
 Elles sont pour la personne, dans son navigateur. L'entrée de l'installation la reconnaît (`docs/installer.md`) :
 Cloudflare Access, par son adresse et `YAH_PEOPLE` (`adresse=Nom,…` ; sans lui, 403 pour tous), ou son mot de passe. Un
-POST n'est admis que si son `Origin` est `YAH_ORIGIN`. L'API reste fermée à une personne : elle exige un jeton de machine.
+POST n'est admis que si son `Origin` est `YAH_ORIGIN`. L'API des machines lui reste fermée : elle exige un jeton.
 
 ## Les textes : `/edit`
 
@@ -24,15 +24,37 @@ messages. À une demande, elle répond d'une option ou d'un texte libre, qui la 
 la laisse ouverte ; ou elle la ferme sans répondre (abandonnée). Une nouvelle se marque lue, une par une ou toutes à la
 fois, jusqu'au dernier message que la page montrait. Un geste fait ici porte le canal `page`.
 
+## Le site : `site/`
+
+Une application React (TypeScript, Vite, Tailwind), construite dans `yah/static/app` et commitée : installer yah ne demande pas
+Node. Elle tient l'accueil, la page d'un rôle, sa conversation, l'écran et les choses à faire ; les autres pages sont encore rendues par `yah/ui*.py`, et y passent une par une.
+Dans `site/` : `pnpm install`, puis `pnpm types` (les types, tirés de `yah/routes/site.py`), `pnpm check`, `pnpm test`,
+`pnpm build`. La CI refait tout et refuse un écart ; en cas de conflit sur un fichier construit, on reconstruit.
+
+Elle ne parle qu'à `/api/…`, que seule la personne peut appeler (sauf `/api/todos`, ouvert aussi aux membres). `/api/live` lui dit que quelque chose a changé, sans le contenu : elle
+relit alors ce qu'elle montre. Le texte d'une session s'affiche tel quel, jamais comme du HTML.
+
 ## L'accueil : `/equipe`
 
-L'adresse nue y mène. La page rend `GET /team` (`yah/team.py`) avec
-les noms, signes et couleurs du lexique (`docs/lexique.md`), et dans son ordre :
-- en tête, le compte des sessions ouvertes, de celles au travail, de ce qui attend la personne et des machines ;
-- puis les fils qui l'attendent, chacun menant à sa page dans la boîte ;
-- puis chaque projet actif : ses rôles, l'état du plus pressant, ce qui attend la personne ;
-- puis les sessions ouvertes sous un rôle ou un projet que yah ne tient pas ;
-- enfin, les sessions sans rôle et l'état des machines.
+L'adresse nue y mène. La page rend `GET /api/team` (`yah/team.py`, `yah/site.py`) avec les noms, signes et couleurs du lexique
+(`docs/lexique.md`) :
+- ce qui attend la personne : les demandes de sa boîte, les questions à l'écran d'une session, et combien de messages elle n'a pas lus ;
+- les équipes : chaque projet et son organigramme déplié, dans l'ordre de yah. Une ligne par rôle : son état, en mots et en couleur, et
+  depuis quand ; sa tâche en cours, le nombre des autres, et qui il attend ; sa machine ; sa conversation et son écran. La ligne mène à
+  sa page. Les rôles fermés tiennent en une ligne, sauf si quelqu'un est ouvert sous eux ;
+- un projet se replie, et le reste sur l'appareil. Un filtre par état ou une recherche montre des listes à plat, avec le manager de chacun ;
+- les demandes auxquelles la personne tient, les sessions sans rôle et l'état des machines.
+
+## Un rôle : `/equipe/{rôle}`
+
+Sa vue d'ensemble : ses questions à la personne, avec leurs réponses proposées, sa tâche en cours, un champ pour lui écrire, son équipe et
+ses tâches. Ce qu'elle écrit ouvre une demande au rôle. Deux onglets la suivent : sa conversation, et sa fiche avec ses réglages
+(`/role/{rôle}`).
+
+## La conversation : `/conversation/{rôle}`
+
+Les derniers échanges de la session d'un rôle, ses questions à la personne, et le même champ pour lui écrire. Les échanges viennent de la
+machine de la session, tant que la page est ouverte et si le réglage de cette machine le permet ; yah n'en garde rien.
 
 ## Tâches
 
@@ -43,6 +65,25 @@ boîte. La page d'un projet montre la même matrice, pour ses seules demandes.
 
 Sur la page d'une demande que porte un rôle, elle dit quand la faire : Now, Daté ou Plus tard, les rappels, l'échéance, la priorité, en un
 enregistrement. « Plus tard » retire les dates ; une date donnée à une demande « plus tard » la rend datée.
+
+## Les choses à faire : `/a-faire`
+
+Ce que des personnes ont à faire, par date, et ce que chacune attend des autres. C'est la seule page ouverte à un **membre** (`YAH_MEMBERS`,
+`adresse=Nom,…`, avec Cloudflare Access) ; toutes les autres le refusent, et un essai les passe une par une. Chacun ne voit que ce qu'il a écrit ou
+ce qui lui est confié : une chose à soi reste à soi, même pour la personne à qui les sessions appartiennent.
+
+Un membre peut demander quelque chose à une session. La demande attend chez cette personne, qui l'envoie (dans ses mots, à la session qu'elle
+choisit), la prend pour elle ou la refuse. Le membre voit qu'une session y travaille ou a répondu ; jamais laquelle, ni sa réponse.
+
+Ces choses vivent dans leurs propres tables (`yah/todos.py`), qu'aucune machine ni aucun agent ne lit. Leur API, `/api/todos`, n'admet que les
+personnes, et une écriture ne vient que d'une page de yah.
+
+## Les réglages : `/reglages`
+
+Les règles que la personne choisit, pour toutes les machines, sans livraison : les jours avant l'échéance, l'heure des rappels, la couleur d'une
+P1 et d'une P2, ce qui est toujours rouge, quand une session est dite au repos, quand l'écran en direct s'arrête. Chaque
+enregistrement est une version signée ; la page montre les dix dernières et ce qu'elles ont changé. Ce qui ouvre une machine (montrer
+son écran, ses conversations) n'y est pas : la machine seule le règle, dans `~/.config/yah/local.json`.
 
 ## Historique
 
@@ -60,12 +101,12 @@ signée `navigateur` / `Nom`. Elle vaut aussi pour un groupe réservé à une ma
 | Page | Ce qu'on y fait |
 |---|---|
 | `/projet/{g}` (`_` : rôles transverses) | ses rôles en arbre (état, depuis quand, machine, demande en cours et comptes, voir, rejoindre ou reprendre) ; toutes ses demandes ouvertes, dans la matrice des tâches, et les 15 dernières closes ; brief, en cours, derniers changements ; changer son dossier de travail |
-| `/demande/{n}` | un échange en entier, et quand le faire. La personne lit tout, même entre deux rôles ; elle n'écrit que là où elle prend part |
-| `/ecran/{sid}` | la copie de l'écran d'une session ouverte |
+| `/demande/{n}` | un échange en entier, et quand le faire. La personne lit tout, même entre deux rôles, et écrit au porteur de toute demande ouverte ; un bouton ouvre la session de ce porteur dans Claude |
+| `/ecran/{sid}` | l'écran d'une session ouverte, en direct et en lecture seule ; il s'arrête quand la page passe à l'arrière-plan, et après 30 minutes |
 | `/projet/{g}/archiver` | archiver le projet **et ses rôles** en une transaction ; refusé tant qu'une session d'un de ses rôles est ouverte ou qu'un rôle d'un autre projet est sous l'un d'eux. Le oui ne vaut que pour l'état montré (412 sinon) |
 | `/projet/{g}`, archivé | le rouvrir avec les rôles choisis ; ceux archivés du même geste sont cochés |
 | `/projet/{g}/role`, `/projets/nouveau` | créer un rôle, un projet |
-| `/role/{r}` | session, vues (nouvelles, maintenant, plus tard, j'attends, dernières clôtures), fiche ; changer son projet et son manager, l'archiver, le rouvrir |
+| `/role/{r}` | session, écrire au rôle (sur une de ses tâches, ou une nouvelle qu'on lui donne), vues (nouvelles, maintenant, plus tard, j'attends, dernières clôtures), fiche ; son équipe, et placer ou créer un rôle sous lui ; changer son projet et son manager, le renommer (avec les textes qui citent encore un ancien nom), l'archiver, le rouvrir |
 | `/archives` | les projets archivés, et les rôles archivés des projets actifs |
 | `/modeles` | les modèles de rôle, en entier |
 
@@ -73,13 +114,13 @@ Archiver un rôle, d'ici ou par `PUT /actors`, abandonne les demandes ouvertes q
 archivé ») : leurs auteurs le lisent dans leurs nouvelles. Ce qu'il attendait des autres reste ouvert.
 
 **Style.** Un dessin à plat, un seul accent, le clair et le sombre selon `prefers-color-scheme`. La page
-reste lisible sur téléphone, sans aucun script. Chaque page porte, dans « Boîte », le nombre de fils qui
+reste lisible sur téléphone ; celles de `yah/ui*.py` se passent de tout script. Chaque page porte, dans « Boîte », le nombre de fils qui
 attendent la personne.
 
 ## Application installable et notifications
 
 yah est une PWA : chaque page déclare un manifeste
-(`/manifest.webmanifest`, ouverture sur `/equipe`) et ses icônes. Elle charge aussi le seul script de yah,
+(`/manifest.webmanifest`, ouverture sur `/equipe`) et ses icônes. Celles de `yah/ui*.py` ne chargent qu'un script,
 `/push.js`, que la politique de sécurité admet (`script-src 'self'`, aucun script en ligne). Ce script
 enregistre le service worker `/sw.js`. Sur `/boite`, il montre en plus « Notifications sur cet appareil » :
 activer, envoyer un essai, couper. Ces fichiers sont derrière l'entrée, comme le reste de yah.

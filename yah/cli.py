@@ -28,11 +28,11 @@ import psycopg
 from psycopg.rows import dict_row
 
 from . import delivery as remise
-from . import entry, settings
+from . import actors, entry, settings
 from .auth import new_token, token_digest
 from .db import migrate
 from .reservations import BROWSER
-from .rules import GROUP, MACHINE, TRANSVERSE, key
+from .rules import GROUP, MACHINE, TRANSVERSE
 
 
 def connect() -> psycopg.Connection:
@@ -58,6 +58,8 @@ def machine(conn, action: str, name: str | None, role_key: str | None = None) ->
             conn.execute("INSERT INTO machines (name, token_sha256, role_key) VALUES (%s, %s, %s)", (name, token_digest(token), role_key))
             print(token)
         elif action == "rotate":
+            if conn.execute("SELECT 1 FROM machine_keys WHERE machine = %s", (name,)).fetchone():
+                sys.exit(f"« {name} » a une clé approuvée : elle n'entre plus par un jeton durable")
             token = new_token()
             done = conn.execute(
                 "UPDATE machines SET token_sha256 = %s, revoked_at = NULL WHERE name = %s", (token_digest(token), name)
@@ -75,10 +77,10 @@ def machine(conn, action: str, name: str | None, role_key: str | None = None) ->
 def agent(conn, action: str, name: str | None, role: str | None) -> None:
     if action != "add":
         sys.exit(__doc__)
-    if not role or not conn.execute(
-            "SELECT 1 FROM actors WHERE name_key = %s AND kind = 'role' AND status = 'active'", (key(role),)).fetchone():
+    row = actors.named(conn, role) if role else None
+    if row is None or row["kind"] != "role" or row["status"] != "active":
         sys.exit(f"rôle actif attendu : {role!r}")
-    machine(conn, "add", name, key(role))
+    machine(conn, "add", name, row["name_key"])
 
 
 def group(conn, action: str, name: str | None, machine_name: str | None) -> None:

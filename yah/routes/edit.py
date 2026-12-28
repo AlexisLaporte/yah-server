@@ -16,26 +16,27 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from .. import history, settings, threads, ui, ui_tasks
+from .. import history, settings, threads, ui, ui_demands, ui_tasks
 from ..auth import Author
 from ..documents import LIVE, Text
 from ..reservations import BROWSER
 from ..rules import Refused
-from ..team import halted, team
-from ..texts import WRITABLE, save as save_text
+from ..team import team
+from ..texts import WRITABLE, resolve, save as save_text
 
 router = APIRouter()
 FOUND = 30
 HEADERS = {
-    # Un seul script, servi par yah lui-même (static/push.js) : ni script
+    # Les seuls scripts sont ceux que yah sert lui-même (static) : ni script
     # en ligne, ni d'ailleurs.
     "Content-Security-Policy": "default-src 'none'; script-src 'self'; worker-src 'self'; connect-src 'self'; "
-                               "img-src 'self'; manifest-src 'self'; style-src 'unsafe-inline'; "
+                               "img-src 'self'; manifest-src 'self'; style-src 'self' 'unsafe-inline'; "
                                "form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
     "X-Frame-Options": "DENY",
     # « no-referrer » ferait envoyer « Origin: null » aux formulaires, que same_origin refuse.
     "Referrer-Policy": "same-origin",
     "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
 }
 
 
@@ -88,8 +89,8 @@ def index(request: Request, q: str = "", person: Person = Depends(person_of)) ->
         if not query:
             return respond(ui.index(person, rows, ""))
         found = history.still_open(conn, query, FOUND + 1)
-        stalled = halted([one for group in team(conn)["groups"] for one in group["roles"]])
-    tasks = ui_tasks.found(threads.placed(found[:FOUND]), query, len(found) > FOUND, stalled)
+        rests = ui_demands.rests([one for group in team(conn)["groups"] for one in group["roles"]])
+    tasks = ui_tasks.found(threads.placed(found[:FOUND]), query, len(found) > FOUND, rests)
     return respond(ui.index(person, rows, query, tasks, ui_tasks.STYLE))
 
 
@@ -98,6 +99,7 @@ def text_view(request: Request, person: Person, text: Text, body: str | None = N
     """Le texte en vigueur dans son formulaire (ou `body` refusé, à reprendre), ou une ancienne
     version en lecture seule (`shown_version`)."""
     with request.app.state.pool.connection() as conn:
+        text = resolve(conn, text)
         history = versions_of(conn, text)
     live = history[-1] if history and not history[-1]["deleted"] else None
     if shown_version is not None:

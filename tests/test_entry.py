@@ -40,7 +40,7 @@ def test_the_person_logs_in_and_out(client):
     assert opened.status_code == 303 and opened.headers["location"] == "/edit?q=ship"
     cookie = opened.headers["set-cookie"]
     assert cookie.startswith("__Host-yah=") and all(one in cookie for one in ("HttpOnly", "Secure", "SameSite=lax", "Path=/"))
-    assert "Camille" in client.get("/equipe").text
+    assert client.get("/equipe").status_code == 200 and client.get("/api/team").json()["person"] == "Camille"
     # Se déconnecter ferme la connexion chez yah : le cookie, même gardé ailleurs, ne vaut plus rien.
     kept = dict(client.cookies)
     client.post("/sortir", headers={"Origin": ORIGIN})
@@ -74,17 +74,17 @@ def test_password_tries_are_limited_by_address(entry):
 def test_an_ipv6_block_does_not_multiply_the_tries(entry):
     """Un /48 tient 65 536 fois un /64 : changer de /64 à chaque essai ne suffit pas."""
     for rank in range(entries.AROUND):
-        entry._count_try(entries._networks(f"2001:db8:0:{rank:x}::1"))
+        entry.tries.count(f"2001:db8:0:{rank:x}::1")
     with pytest.raises(HTTPException, match="429"):
-        entry._count_try(entries._networks("2001:db8:0:ffff::1"))
-    entry._count_try(entries._networks("2001:db8:1::1"))
+        entry.tries.count("2001:db8:0:ffff::1")
+    entry.tries.count("2001:db8:1::1")
 
 
 def test_simultaneous_tries_each_count(entry):
     """Cinquante essais à la fois depuis une adresse : dix comptent, pas un de plus."""
     def one(_):
         try:
-            return entry._count_try(entries._networks("192.0.2.9")) is None
+            return entry.tries.count("192.0.2.9") is None
         except HTTPException:
             return False
     with ThreadPoolExecutor(50) as pool:

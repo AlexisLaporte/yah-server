@@ -10,7 +10,8 @@ from fastapi.responses import HTMLResponse
 from .. import actors, history, settings, threads, ui_history
 from ..auth import author_of, machine_of
 from ..history import CURSOR
-from ..rules import TRANSVERSE, key, ms
+from ..names import key_of
+from ..rules import TRANSVERSE, ms
 from .edit import Person, person_of, respond
 from .threads import reader_key
 
@@ -27,9 +28,11 @@ def find(request: Request, machine: str = Depends(machine_of), q: Annotated[str,
          yah_role: str | None = Header(default=None), yah_session: str | None = Header(default=None)) -> dict:
     author = author_of(request, machine, yah_role, yah_session, None)
     with request.app.state.pool.connection() as conn:
-        me = reader_key(author)
+        me = reader_key(conn, author)
+        if actor is not None:
+            actors.check_name(actor)
         reader = frozenset() if me is None else actors.chart(conn).with_those_under(me)
-        wanted = history.Wanted(reader, q, family, group, None if actor is None else actors.check_name(actor), status, since, until)
+        wanted = history.Wanted(reader, q, family, group, None if actor is None else key_of(conn, actor), status, since, until)
         rows, following = history.page(conn, wanted, limit, before)
         said = history.said(conn, rows)
     return {"threads": [{**threads.header(row), "result": cut(said.get(row["id"]))} for row in rows], "next": following}
@@ -51,9 +54,9 @@ def show(request: Request, q: str = "", voir: str = "", projet: str = "", role: 
     asked = ui_history.Asked(
         q=q.strip()[:MAX_QUERY], family=voir if voir in ui_history.FAMILIES else "roles", group=projet, role=role,
         status=etat if etat in ui_history.STATES else "", before=avant if re.fullmatch(CURSOR, avant) else "")
-    wanted = history.Wanted(q=asked.q, family=None if asked.family == "tout" else ui_history.FAMILIES[asked.family][0],
-                            group=asked.group or None, actor=key(role) if role else None, status=asked.status or None)
     with request.app.state.pool.connection() as conn:
+        wanted = history.Wanted(q=asked.q, family=None if asked.family == "tout" else ui_history.FAMILIES[asked.family][0],
+                                group=asked.group or None, actor=key_of(conn, role) if role else None, status=asked.status or None)
         rows, following = history.page(conn, wanted, SHOWN, asked.before or None)
         said = history.said(conn, rows)
         whole = [{**one, "result": said.get(one["id"])} for one in threads.whole(conn, rows)]

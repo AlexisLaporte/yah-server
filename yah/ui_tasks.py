@@ -4,18 +4,19 @@ import datetime
 import urllib.parse
 
 from . import agenda
+from .preferences import current
 from .rules import PERSON
 from .ui import actor, age, esc, history_link, number, project_link, shell
 from .ui_demands import (
-    closed_line, days_left, heat, line, ref_said, returns_said, short, stalled_said, star_button, view, waited,
+    closed_line, days_left, heat, line, ref_said, returns_said, short, star_button, step_said, view, waited,
 )
 
 PRIORITIES = ("P1", "P2", "P3")
 COLUMNS = {"now": ("Now", "à faire maintenant"), "dated": ("Daté", "revient seule à sa date"),
            "later": ("Plus tard", "sans date : à quelqu'un d'y penser")}
 HINTS = {
-    ("P1", "now"): "À faire maintenant. Elles remontent toutes dans le centre des sessions.",
-    ("P1", "dated"): f"Rien à faire aujourd'hui. Le jour du rappel, vers {agenda.MORNING} h, elles passent seules en Now.",
+    ("P1", "now"): "À faire maintenant. Celles dont le jour est venu remontent dans le centre des sessions ; les autres restent sans couleur.",
+    ("P1", "dated"): "Rien à faire aujourd'hui. Le jour du rappel, elles passent seules en Now.",
     ("P1", "later"): "Importantes, mais rien ne les fera revenir : donne-leur une date, ou passe-les en P2.",
     ("P2", "now"): "À faire après les P1. Elles ne remontent que si elles pressent.",
     ("P2", "later"): "Sans date : elles attendent que quelqu'un y pense.",
@@ -96,8 +97,8 @@ def order(one: dict) -> tuple:
     return (not is_rising(one), not one["starred"], one["returnsOn"] or one["due"] or "9999", one["id"])
 
 
-def task_line(one: dict, stalled: int | None) -> str:
-    said = " · ".join(filter(None, (number(one), esc(one["assignee"]), esc(why(one)), stalled_said(stalled), ref_said(one))))
+def task_line(one: dict, rest: str) -> str:
+    said = " · ".join(filter(None, (number(one), esc(one["assignee"]), step_said(one), esc(why(one)), rest, ref_said(one))))
     return (f'<li class="line demand {heat(one)}"><span style="display: flex; flex-direction: column; min-width: 0; flex: 1">'
             f'<a href="/demande/{one["id"]}">{esc(one["subject"])}</a><span class="small muted">{said}</span></span>{star_button(one)}</li>')
 
@@ -119,7 +120,8 @@ def noted(priority: str, column: str, total: int, rising: int) -> str:
 
 def cell(items: list[dict], priority: str, column: str, base: str, picked: str) -> str:
     case, rising = case_of(priority, column), sum(map(is_rising, items))
-    colour = "st-fail" if (priority, column) == ("P1", "now") and items else "st-wait" if (priority, column) == ("P2", "now") and items else ""
+    heats = set(map(heat, items))
+    colour = "st-fail" if "fail" in heats else "st-wait" if "wait" in heats else ""
     subjects = "".join(f'<span class="s">{esc(" · ".join(filter(None, (one["subject"], returns_said(one) if column == "dated" else ""))))}</span>'
                        for one in items[:SHOWN])
     plural = "s" if len(items) > 1 else ""
@@ -128,9 +130,9 @@ def cell(items: list[dict], priority: str, column: str, base: str, picked: str) 
             f'<span class="n"><b class="{colour}">{len(items)}</b>{noted(priority, column, len(items), rising) if items else ""}</span>{subjects}</a></td>')
 
 
-def matrix(rows: list[dict], base: str, picked: str, stalled: dict[int, int]) -> str:
+def matrix(rows: list[dict], base: str, picked: str, rests: dict[int, str]) -> str:
     """La matrice de ces demandes (en-têtes, avec leur `column`), puis la liste choisie. `base` : l'adresse de la page ;
-    `picked` : une case, RISING ou OUTSIDE, sinon la première case pleine ; `stalled` : par demande, depuis quand elle est à l'arrêt."""
+    `picked` : une case, RISING ou OUTSIDE, sinon la première case pleine ; `rests` : par demande en cours, pourquoi elle n'avance pas."""
     placed = {case: sorted((one for one in rows if (priority_of(one), one["column"]) == pair), key=order) for case, pair in CASES.items()}
     lists = {**placed, RISING: sorted(filter(is_rising, rows), key=order), OUTSIDE: sorted((one for one in rows if one["column"] is None), key=order)}
     if picked not in lists:
@@ -144,10 +146,10 @@ def matrix(rows: list[dict], base: str, picked: str, stalled: dict[int, int]) ->
         notes.append(f'<a href="{esc(link(base, OUTSIDE))}">{outside} attend{"ent" if outside > 1 else ""} quelqu\'un d\'extérieur ›</a>')
     note = " ".join(filter(None, notes))
     return (f'<div><table class="matrix"><thead><tr><td></td>{head}</tr></thead><tbody>{body}</tbody></table>'
-            f'{f"<p class=\"small muted\" style=\"margin: 4px 0 0\">{note}</p>" if note else ""}</div>{listed(picked, lists[picked], stalled)}')
+            f'{f"<p class=\"small muted\" style=\"margin: 4px 0 0\">{note}</p>" if note else ""}</div>{listed(picked, lists[picked], rests)}')
 
 
-def listed(picked: str, items: list[dict], stalled: dict[int, int]) -> str:
+def listed(picked: str, items: list[dict], rests: dict[int, str]) -> str:
     if picked == RISING:
         title, hint = "Ce qui remonte", "Tu y tiens, elles bloquent quelqu'un, leur échéance est là, ou ce sont des P1 à faire maintenant."
     elif picked == OUTSIDE:
@@ -156,7 +158,7 @@ def listed(picked: str, items: list[dict], stalled: dict[int, int]) -> str:
         priority, column = CASES[picked]
         title, hint = f"{priority} · {COLUMNS[column][0]}", HINTS.get((priority, column), DATED)
     count = f'{len(items)} tâche{"s" if len(items) > 1 else ""}'
-    lines = "".join(task_line(one, stalled.get(one["id"])) for one in items) or '<li class="line muted">Rien.</li>'
+    lines = "".join(task_line(one, rests.get(one["id"], "")) for one in items) or '<li class="line muted">Rien.</li>'
     return (f'<section><div class="head"><h2>{esc(title)}</h2><span class="small muted" style="margin-left: auto">{count}</span></div>'
             f'<p class="muted" style="margin: 10px 0 4px">{esc(hint)}</p><ul class="items tasks">{lines}</ul></section>')
 
@@ -171,16 +173,16 @@ def rising_said(rows: list[dict], base: str) -> str:
             f'chez {roles} rôle{"s" if roles > 1 else ""}.')
 
 
-def page(person, rows: list[dict], picked: str, stalled: dict[int, int]) -> str:
+def page(person, rows: list[dict], picked: str, rests: dict[int, str]) -> str:
     total = len(rows)
     lead = f'{total} ouverte{"s" if total > 1 else ""}, tous projets. {rising_said(rows, "/taches")}' if total else "Aucune tâche ouverte."
-    body = f'<div><h1>Tâches</h1><p class="lead">{lead}</p></div>{matrix(rows, "/taches", picked, stalled)}'
+    body = f'<div><h1>Tâches</h1><p class="lead">{lead}</p></div>{matrix(rows, "/taches", picked, rests)}'
     return shell("yah · tâches", person, body, "taches", style=STYLE)
 
 
-def found(rows: list[dict], query: str, more: bool, stalled: dict[int, int]) -> str:
+def found(rows: list[dict], query: str, more: bool, rests: dict[int, str]) -> str:
     """Les demandes ouvertes que trouve la recherche du haut de page, et le chemin vers celles qui sont closes."""
-    items = "".join(task_line(one, stalled.get(one["id"])) for one in rows)
+    items = "".join(task_line(one, rests.get(one["id"], "")) for one in rows)
     count = f'{"les " if more else ""}{len(rows)}{" plus récentes" if more else ""}'
     closed = f'<a href="{esc(history_link(q=query))}">Chercher aussi dans ce qui est clos</a>'
     listed = f'<ul class="items tasks">{items}</ul>' if items else '<p class="muted">Aucune tâche ouverte ne correspond.</p>'
@@ -188,7 +190,7 @@ def found(rows: list[dict], query: str, more: bool, stalled: dict[int, int]) -> 
             f'<p class="small">{closed}</p></section>')
 
 
-def of_project(group: str, names: list[str], rows: list[dict], closed: list[dict], more: bool, stalled: dict[int, int], picked: str) -> str:
+def of_project(group: str, names: list[str], rows: list[dict], closed: list[dict], more: bool, rests: dict[int, str], picked: str) -> str:
     """Toutes les demandes ouvertes d'un projet : celles qui attendent la personne, la matrice de ce que ses rôles
     portent, et ce qu'ils attendent d'ailleurs. `names` : ses rôles ; `rows` : ce qu'ils portent ou ont demandé ; `closed` :
     les dernières closes, `more` s'il y en a d'autres."""
@@ -200,7 +202,7 @@ def of_project(group: str, names: list[str], rows: list[dict], closed: list[dict
     said = f'{total} ouverte{"s" if total > 1 else ""}. {rising_said(mine, base)}' if total else "aucune ouverte"
     lists = "".join((
         view("Attendent ta réponse", [line(one, f"de {actor(one['author'])}", f"ouverte {age(one['at'])}") for one in asked]) if asked else "",
-        matrix(mine, base, picked, stalled) if mine else "",
+        matrix(mine, base, picked, rests) if mine else "",
         view("Attendues d'ailleurs", [waited(one, one["author"] or "") for one in others]) if others else "",
         view("Dernières closes", [closed_line(one, one["assignee"]) for one in closed]) if closed else ""))
     if more:
@@ -218,8 +220,8 @@ def moment_said(one: dict) -> tuple[str, str]:
         return "À faire maintenant.", f"Le prochain rappel, le {back}, reste prévu." if back else ""
     if one["column"] == "later":
         return "Sans date, elle ne reviendra que si quelqu'un y pense.", ""
-    first = (f"Revient en Now le {back} vers {agenda.MORNING} h." if one["reminders"] else
-             f"Sans rappel, elle revient {agenda.NOTICE_DAYS} jours avant l'échéance : le {back} vers {agenda.MORNING} h.")
+    first = (f"Revient en Now le {back} vers {current().morning} h." if one["reminders"] else
+             f"Sans rappel, elle revient {current().noticeDays} jours avant l'échéance : le {back} vers {current().morning} h.")
     return first, "Si la session est fermée ce jour-là, sa machine la rouvre."
 
 

@@ -9,6 +9,7 @@ from datetime import datetime
 
 from .. import settings
 from ..rules import PERSON, key
+from ..threads import is_unopened
 
 SUBJECT_MAX = 120
 QUEUES = {"now": "maintenant", "later": "plus tard"}
@@ -17,9 +18,10 @@ CHANNELS = {
     "page": "par la page /boite de yah, où elle est authentifiée", "bandeau": "par le bandeau de la machine {machine}",
     "connecteur": "par le connecteur yah de l'app Claude", "invite": "à l'invite d'une session (ne vaut pas accord ailleurs)",
 }
+DONE = ("faite", "abandonnee")
 GESTURES = {"passee": "passée", "rangee": "rangée", "faite": "faite", "abandonnee": "abandonnée", "rouverte": "rouverte"}
 # Un message sans auteur est de yah lui-même : ce qu'il a fait d'une ancienne lettre, un rappel arrivé à son jour.
-OWN = {"conversion": " (conversion de l'ancien courrier)", "rappel": " (rappel)"}
+OWN = {"conversion": " (conversion de l'ancien courrier)", "rappel": " (rappel)", "etapes": " (étapes)"}
 
 
 def plain(text: str) -> str:
@@ -76,8 +78,35 @@ def returns(one: dict) -> str:
 
 def marks(one: dict) -> str:
     said = ["★ priorité de la personne" if one["starred"] else "", one["priority"], "bloquante" if one["blocking"] else "",
-            one["due"] and f"échéance {one['due']}", returns(one)]
+            one["due"] and f"échéance {one['due']}", returns(one), waits(one), awaits(one), progress(one)]
     return ", ".join(filter(None, said))
+
+
+def waits(one: dict) -> str:
+    return f"démarre après n° {one['startsAfter']}" if one["startsAfter"] else ""
+
+
+def awaits(one: dict) -> str:
+    return f"attend : {one['waitingFor']}" if one["waitingFor"] else ""
+
+
+def progress(one: dict) -> str:
+    """Où en sont ses étapes : « 1 étape sur 3 close »."""
+    closed = sum(1 for step in one["steps"] if step["status"] in DONE)
+    return f"{closed} étape{'s' if closed > 1 else ''} sur {len(one['steps'])} close{'s' if closed > 1 else ''}" if one["steps"] else ""
+
+
+def step_of(one: dict) -> str:
+    whole = one["partOf"]
+    return f"étape de n° {whole['id']} « {clip(whole['subject'], 80)} » ({who(whole['assignee'])})" if whole else ""
+
+
+def step_line(step: dict) -> str:
+    """Une étape, vue de son ensemble : son état, son porteur, son résultat."""
+    state = (GESTURES.get(step["status"]) or (f"attend n° {step['startsAfter']}" if step["startsAfter"] else
+             "à lire" if step["isToRead"] else QUEUES.get(step["queue"], "attend une personne extérieure")))
+    said = f" : {clip(step['result'], SUBJECT_MAX * 2)}" if step.get("result") else ""
+    return f"· n° {step['id']} « {clip(step['subject'], 80)} », {who(step['assignee'])}, {'bloquante, ' if step['blocking'] and step['status'] == 'ouverte' else ''}{state}{said}"
 
 
 def titled(one: dict) -> str:
@@ -89,7 +118,8 @@ def task_line(one: dict, role: str, now: int) -> str:
     """Une demande rangée du rôle."""
     author = "" if one["author"] is None or is_role(one["author"], role) else f", de {who(one['author'])}"
     typed = " [tapée par la personne]" if one["channel"] == "invite" else ""
-    return f"{titled(one)}{author}{' — ' + one['ref'] if one['ref'] else ''}{typed} — {age(one['changedAt'], now)}"
+    fresh = "à lire : " if is_unopened(one) else ""
+    return f"{fresh}{titled(one)}{author}{' — ' + one['ref'] if one['ref'] else ''}{' — ' + step_of(one) if one['partOf'] else ''}{typed} — {age(one['changedAt'], now)}"
 
 
 def waiting_line(one: dict, role: str, now: int) -> str:
@@ -117,6 +147,8 @@ def news_line(one: dict, role: str) -> str:
     head, last = f"n° {one['id']}", one["last"]
     if last is None or last["id"] == one["id"]:
         return f"{head}, {kind} de {by(one['author'])} : « {subject} »"
+    if last["channel"] == "etapes":
+        return f"{head}, étape « {subject} » : à toi maintenant" if one["partOf"] else f"{head}, étapes de « {subject} » : {progress(one)}"
     if is_recall(last):
         return f"rappel : {head} « {subject} », " + (f"à reprendre avec {clip(one['owner'], SUBJECT_MAX)}" if one["owner"] else "à faire maintenant")
     if last["kind"] in ("faite", "abandonnee") and is_role(one["author"], role):
@@ -177,6 +209,10 @@ def thread(one: dict, now: int, machine: str, shown: list[dict], rest: str = "")
     if one["assignee"]:
         head += f", porté par {who(one['assignee'])}"
     head += f" : « {clip(one['subject'], SUBJECT_MAX)} »"
+    if one["partOf"]:
+        head += f"\n{step_of(one)}{', ' + waits(one) if one['startsAfter'] else ''}"
+    if one["steps"]:
+        head += f"\n{progress(one)} :\n" + "\n".join(map(step_line, one["steps"]))
     if one["ref"]:
         head += f"\nlien : {one['ref']}"
     if one["options"]:

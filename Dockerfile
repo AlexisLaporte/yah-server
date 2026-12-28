@@ -9,5 +9,7 @@ USER yah
 ENV PYTHONDONTWRITEBYTECODE=1
 EXPOSE 5010
 # FORWARDED_ALLOW_IPS (compose.yaml) dit le seul relais dont yah croit X-Forwarded-For ; absent : 127.0.0.1.
-# Un seul processus : les copies d'écran et les jetons reconnus vivent en mémoire.
-CMD ["python", "-m", "uvicorn", "--factory", "yah.app:create_app", "--host", "0.0.0.0", "--port", "5010", "--workers", "1", "--no-server-header"]
+# Un seul processus : les copies d'écran et de conversation, et les jetons reconnus, vivent en mémoire.
+# Une page ouverte garde une connexion (/api/live) : l'arrêt n'attend pas qu'elle se ferme.
+CMD ["python", "-m", "uvicorn", "--factory", "yah.app:create_app", "--host", "0.0.0.0", "--port", "5010", "--workers", "1", "--no-server-header", \
+     "--timeout-graceful-shutdown", "5"]

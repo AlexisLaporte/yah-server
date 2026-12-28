@@ -1,11 +1,13 @@
 """Le rendu HTML des demandes (celles d'un rôle, celles auxquelles la personne tient, ce qui s'est clos) : mêmes règles que ui.py,
-tout est échappé, aucun script ; noms, signes et couleurs : lexique du README."""
+tout est échappé, aucun script ; noms, signes et couleurs : docs/lexique.md."""
 import datetime
 import urllib.parse
 
-from . import agenda
+from . import agenda, progress
 from .rules import PERSON
+from .team import role_state
 from .ui import actor, age, ago, crumbs, esc, group_label, history_link, lasting, number, project_link, role_link
+from .threads import current, is_unopened
 from .ui_boite import STATUS_LABELS
 
 EXCERPT = 160
@@ -52,8 +54,21 @@ def heat(one: dict) -> str:
     return {"high": "fail", "medium": "wait"}.get(one["urgency"], "")
 
 
-def stalled_said(since: int | None) -> str:
-    return "" if since is None else f'<b class="stalled">à l\'arrêt depuis {lasting(since)}</b>'
+def rest_said(role: dict) -> str:
+    """Pourquoi sa demande en cours n'avance pas : sa session au repos ou fermée, et depuis quand ; qui il attend.
+    Un constat, pas une alerte : la personne n'a rien à y faire. Vide s'il travaille ou si c'est elle qu'il attend."""
+    if role["now"] is None or role_state(role) in ("working", "waiting"):
+        return ""
+    names = role["waitsOn"]
+    more = f" et {len(names) - 2} autre{'s' if len(names) > 3 else ''}" if len(names) > 2 else ""
+    return esc(" · ".join(filter(None, (
+        f"{'au repos' if role['open'] else 'session fermée'} depuis {lasting(role['stalledSince'])}" if role["stalledSince"] else "",
+        f"attend {', '.join(names[:2])}{more}" if names else ""))))
+
+
+def rests(roles: list[dict]) -> dict[int, str]:
+    """La même chose, par demande en cours de ces rôles."""
+    return {one["now"]["id"]: said for one in roles if (said := rest_said(one))}
 
 
 def star_button(one: dict, is_named: bool = False) -> str:
@@ -85,10 +100,17 @@ def marks(one: dict) -> str:
     return " · ".join(filter(None, (blocked, rank, returns_said(one), due_said(one), ref_said(one))))
 
 
-def line(one: dict, *said: str, right: str = "", under: str = "", stalled: int | None = None) -> str:
-    """Une demande : son urgence en couleur, son sujet, qui s'ouvre, puis ce qui la situe ; `stalled` : depuis
-    quand elle est à l'arrêt."""
-    situated = " · ".join(filter(None, (number(one), stalled_said(stalled), esc(" · ".join(filter(None, said))))))
+def step_said(one: dict) -> str:
+    """Où en sont ses étapes, ou l'ensemble dont elle est une étape."""
+    if whole := one["partOf"]:
+        return f'étape de <a href="/demande/{whole["id"]}">{esc(whole["subject"])}</a>' + (f" · attend n° {str(one['startsAfter'])[-3:]}" if one["startsAfter"] else "")
+    return esc(progress.count(one["steps"]))
+
+
+def line(one: dict, *said: str, right: str = "", under: str = "", rest: str = "") -> str:
+    """Une demande : son urgence en couleur, son sujet, qui s'ouvre, puis ce qui la situe ; `rest` : pourquoi elle
+    n'avance pas (rest_said)."""
+    situated = " · ".join(filter(None, (number(one), step_said(one), rest, esc(" · ".join(filter(None, said))))))
     more = f'<span class="small">{esc(under)}</span>' if under else ""
     return (f'<li class="line demand {heat(one) if one["status"] == "ouverte" else ""}"><span style="display: flex; flex-direction: column; min-width: 0; flex: 1">'
             f'<a href="{demand_link(one)}">{esc(one["subject"])}</a>{more}'
@@ -100,8 +122,8 @@ def came_from(one: dict) -> str:
     return "" if one["author"] == one["assignee"] else f"de {actor(one['author'])}"
 
 
-def queued(one: dict, *said: str, stalled: int | None = None) -> str:
-    return line(one, *said, came_from(one), f"ouverte {age(one['at'])}", stalled=stalled)
+def queued(one: dict, *said: str, rest: str = "") -> str:
+    return line(one, *said, came_from(one), f"ouverte {age(one['at'])}", rest=rest)
 
 
 def waited(one: dict, *said: str) -> str:
@@ -123,12 +145,14 @@ def view(title: str, items: list[str], hint: str = "", is_folded: bool = False) 
     return f'<section><h2 class="label">{esc(title)}{count}</h2>{note}{inner}</section>'
 
 
-def of_role(name: str, found: dict, closed: list[dict], stalled: int | None = None) -> str:
-    """Les vues d'un rôle, comme il les a sous les yeux, et ce qu'il a clos en dernier ; `stalled` : depuis
-    quand sa demande en cours est à l'arrêt."""
+def of_role(name: str, found: dict, closed: list[dict], rest: str = "") -> str:
+    """Les vues d'un rôle, comme il les a sous les yeux, et ce qu'il a clos en dernier ; `rest` : pourquoi sa
+    demande en cours n'avance pas."""
+    doing = current(found["now"])
     return ((view("Nouvelles", [line(one, f"de {actor(one['author'])}", age(one["last"]["at"])) for one in found["news"]])
              if found["news"] else "")
-            + view("Maintenant", [queued(one, "en cours" if rank == 0 else "", stalled=None if rank else stalled) for rank, one in enumerate(found["now"])])
+            + view("Maintenant", [queued(one, "à lire" if is_unopened(one) else "en cours" if one is doing else "", rest=rest if one is doing else "")
+                                  for one in found["now"]])
             + view("Plus tard", [queued(one) for one in found["later"]])
             + view("J'attends", [waited(one) for one in found["waiting"]])
             + (view("Dernières clôtures", [closed_line(one) for one in closed])
@@ -141,28 +165,27 @@ PLACES = {"now": "maintenant", "later": "plus tard"}
 def placed(one: dict) -> str:
     if one["queue"] == "later" and one["returnsOn"]:
         return "datée"
-    return PLACES.get(one["queue"], f"attend {one['owner']}" if one["owner"] else "pas encore rangée")
+    if one["owner"]:
+        return f"attend {one['owner']}"
+    return f"{PLACES[one['queue']]}, à lire" if is_unopened(one) else PLACES[one["queue"]]
 
 
-def of_person(rows: list[dict], roles: dict[str, dict]) -> str:
-    """Tout ce à quoi la personne tient, dans tous les projets, et qui l'a noté si ce n'est pas elle
-    (`starredBy`). `roles` : les rôles de l'équipe, par leur nom."""
-    def shown(one: dict) -> str:
-        role = roles.get(one["assignee"], {})
-        is_current = (role.get("now") or {}).get("id") == one["id"]
-        by = "" if one["starredBy"] == PERSON else f"étoile posée par {actor(one['starredBy'])}"
-        return queued(one, one["assignee"], "en cours" if is_current else placed(one), by,
-                      stalled=role.get("stalledSince") if is_current else None)
-    return view("Tes priorités", [shown(one) for one in rows]) if rows else ""
+def named(name: str | None) -> str:
+    """Un acteur, avec le lien vers sa page si c'est un rôle."""
+    return f"<b>{esc(actor(name))}</b>" if name in (None, PERSON) else f'<a href="{esc(role_link(name))}"><b>{esc(name)}</b></a>'
 
 
 def facts(one: dict) -> str:
-    """Où en est une demande, sous son sujet : son porteur, sa file, ce qui presse, son lien."""
+    """Où en est une demande, sous son sujet : qui la porte, qui l'a demandée, sa file, ce qui presse, son lien."""
     if one["kind"] != "demande" or one["assignee"] == PERSON:
         return ref_said(one)
-    said = [f"chez {esc(one['owner'] or actor(one['assignee']))}"]
-    if one["status"] == "ouverte" and not one["owner"]:
-        said.append(placed(one))
+    said = [f"portée par {named(one['assignee'])}"]
+    if one["author"] != one["assignee"]:
+        said.append(f"demandée par {named(one['author'])}")
+    if one["status"] == "ouverte":
+        said.append(esc(placed(one)))
+        if one["waitingFor"]:
+            said.append(esc(f"attend : {one['waitingFor']}"))
     return " · ".join(filter(None, (*said, marks(one))))
 
 

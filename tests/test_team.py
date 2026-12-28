@@ -2,10 +2,12 @@
 personne, la dernière session fermée à reprendre ; et ce que le mod publie pour rejoindre ou reprendre."""
 import psycopg
 
-from conftest import actor, quoted, seat, text
+from conftest import actor, assertion, quoted, seat, text
 from test_reservations import reserved  # noqa: F401 (fixture)
 from test_sessions import now, publish, session
-from test_threads import crew, on, start, views  # noqa: F401 (fixture)
+from test_threads import call, crew, on, start, views  # noqa: F401 (fixture)
+
+from yah.ui_demands import rest_said
 
 
 def card(machine, role, group="harness"):
@@ -73,6 +75,21 @@ def test_a_date_to_come_is_refused(machines):
     assert answer.status_code == 422
 
 
+def test_a_lost_conversation_stays_the_latest_but_is_not_resumed(machines, app_client):
+    portable, vps = machines["portable"], machines["serveur"]
+    card(vps, "atelier coo", group="atelier")
+    publish(vps, session("atelier coo", closed=True, cwd="/data/atelier", closedAt=now() - 60_000))
+    publish(portable, session("atelier coo", closed=True, cwd="/home/a/atelier", resumable=False))
+    found = role_of(vps.call("GET", "/team").json(), "atelier coo")["resume"]
+    assert (found["machine"], found["resumable"]) == ("portable", False)
+    for path in ("/projet/atelier", "/role/atelier%20coo"):
+        page = app_client.get(path, headers={"Cf-Access-Jwt-Assertion": assertion(email="camille@exemple.fr", sub="u-1")})
+        assert page.status_code == 200 and "claude --resume" not in page.text
+    assert "session neuve" in page.text
+    publish(portable)
+    assert role_of(vps.call("GET", "/team").json(), "atelier coo")["resume"]["resumable"] is True
+
+
 def test_an_impostor_of_a_reserved_role_is_neither_shown_nor_resumable(reserved):
     portable, vps = reserved["portable"], reserved["serveur"]
     publish(portable, session("infra coffre", group="infra-coffre"), session("infra coffre", closed=True, cwd="/tmp/x"))
@@ -131,10 +148,17 @@ def test_the_team_counts_the_threads_of_each_role(crew):
     nothing = empty["urgent"]
     assert counted("yah client") == {"now": {"id": first, "subject": "La première", "starred": False, "priority": None,
                                              "blocking": False, "due": None, "urgency": "low", "changedAt": changed}, "urgent": nothing, "waitsPerson": {"open": 2, "blocking": 1},
-                                     "counts": {"news": 2, "now": 2, "later": 1, "waiting": 3}}
+                                     "counts": {"news": 1, "now": 3, "later": 1, "waiting": 3}}
     # Les mêmes comptes que ses vues ; ranger change la demande en cours.
     assert {k: len(v) for k, v in views(laptop, "yah client").items()} == counted("yah client")["counts"]
-    assert views(laptop, "yah client")["news"] == [asked, told]
+    assert views(laptop, "yah client")["news"] == [told] and views(laptop, "yah client")["now"] == [first, second, asked]
+    # Une demande jamais lue n'est pas en cours, même seule dans la liste.
+    arrived = start(laptop, "yah cto", role="chief beta")["id"]
+    assert (counted("yah cto")["now"], counted("yah cto")["counts"]["now"]) == (None, 1)
+    mine = start(laptop, "yah cto", role="yah cto", text=None)["id"]
+    assert counted("yah cto")["now"]["id"] == mine and views(laptop, "yah cto")["now"] == [arrived, mine]
+    call(laptop, "POST", f"/threads/{arrived}/read", "yah cto", upTo=arrived)
+    assert counted("yah cto")["now"]["id"] == arrived
     on(laptop, second, role="yah client", method="PATCH", after=None)
     assert counted("yah client")["now"]["id"] == second and counted("yah cto")["counts"]["waiting"] == 1
 
@@ -169,6 +193,30 @@ def test_a_role_at_rest_with_work_in_hand_is_stalled(crew, database):
     assert stalled(closed=True, closedAt=long_ago) == long_ago
     on(laptop, number, role="yah client", method="PATCH", queue="later")
     assert stalled(closed=True, closedAt=long_ago) is None
+
+
+def test_a_role_says_whom_it_waits_for(crew):
+    laptop, vps = crew["portable"], crew["serveur"]
+    long_ago = now() - 25 * 60_000
+
+    def seen(**state):
+        publish(vps, session("yah client", **state))
+        return role_of(vps.call("GET", "/team").json(), "yah client")
+    start(laptop, "yah client", role="yah client", text=None)
+    alone = seen(state="idle", stateAt=long_ago)
+    assert alone["waitsOn"] == [] and rest_said(alone) == "au repos depuis 25 min"
+    # La personne n'y est pas : ce qu'elle doit se dit autrement.
+    asked = start(laptop, "personne", role="yah client")["id"]
+    assert seen(state="idle", stateAt=long_ago)["waitsOn"] == [] and rest_said(seen(state="idle", stateAt=long_ago)) == ""
+    on(laptop, asked, "/close", role="yah client", status="abandonnee", result="Plus utile")
+    start(laptop, "yah client", role="yah client", text=None, owner="Sacha <b>")
+    assert rest_said(seen(state="idle", stateAt=long_ago)) == "au repos depuis 25 min · attend Sacha &lt;b&gt;"
+    held = start(laptop, "yah cto", role="yah client", blocking=True)["id"]
+    found = seen(state="idle", stateAt=long_ago)
+    assert found["waitsOn"] == ["yah cto", "Sacha <b>"] and rest_said(found) == "attend yah cto, Sacha &lt;b&gt;"
+    assert rest_said(seen(state="working", stateAt=long_ago)) == ""
+    on(laptop, held, "/close", role="yah client", status="abandonnee", result="Plus utile")
+    assert rest_said(seen(closed=True, closedAt=long_ago)) == "session fermée depuis 25 min · attend Sacha &lt;b&gt;"
 
 
 def test_where_a_session_is_shown(machines):
@@ -207,3 +255,19 @@ def test_since_when_a_session_is_in_its_state(machines):
     later = now() + 3_600_000
     assert vps.call("PUT", "/machines/serveur/sessions",
                     json={"sessions": [session("yah cto", stateAt=later)]}).status_code == 422
+
+
+def test_a_role_says_its_state_and_since_when(machines):
+    portable = machines["portable"]
+    card(portable, "yah cto")
+
+    def told(*sessions):
+        publish(portable, *sessions)
+        one = role_of(portable.call("GET", "/team").json(), "yah cto")
+        return one["state"], one["since"]
+    assert told() == ("closed", None)
+    assert told(session("yah cto", state="working", stateAt=1000)) == ("working", 1000)
+    # Un tour fini que personne n'a relancé n'attend rien.
+    assert told(session("yah cto", state="waiting", waiting="reply", stateAt=2000)) == ("idle", 2000)
+    gone = session("yah cto", closed=True)
+    assert told(gone) == ("closed", gone["closedAt"])

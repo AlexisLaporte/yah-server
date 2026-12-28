@@ -15,12 +15,13 @@ Status = Literal["active", "archived"]
 
 
 class Put(BaseModel):
-    """L'état voulu, en entier : seul `after` peut manquer (la place ne change pas)."""
+    """L'état voulu, en entier : seuls peuvent manquer `after` (la place ne change pas) et `name` (le nom non plus)."""
     model_config = ConfigDict(extra="forbid")
     group: str | None
     manager: str | None
     status: Status
     after: str | None = None
+    name: str | None = None
 
 
 @router.get("/actors")
@@ -48,13 +49,14 @@ def read(name: str, request: Request, response: Response, _: str = Depends(machi
 def put(name: str, payload: Put, request: Request, response: Response, author: Author = Depends(editor_of),
         if_match: str | None = Header(default=None), if_none_match: str | None = Header(default=None)) -> dict:
     expected = expected_version(if_match, if_none_match)
-    wish = actors.Wish(payload.group, payload.manager, payload.status, payload.after, "after" in payload.model_fields_set)
+    wish = actors.Wish(payload.group, payload.manager, payload.status, payload.after, "after" in payload.model_fields_set,
+                       payload.name)
     with request.app.state.pool.connection() as conn, conn.transaction():
         row = actors.write(conn, name, wish, author, expected)
         if row["status"] == "archived":
             gestures.give_back(conn, gestures.signer(conn, author), [row["name_key"]], "rôle archivé")
         out = actors.shown(conn, row)
-    request.app.state.marks.advance("documents", "actors", "threads")
+    request.app.state.marks.advance("documents", "actors", "threads", "sessions")
     response.headers["ETag"] = f'"{row["version"]}"'
     return out
 

@@ -4,7 +4,8 @@ from fastapi import HTTPException, Request
 
 from . import actors, projects, reservations
 from .auth import Author
-from .documents import Text, append, check_version, lock
+from .documents import Text, append, check_version
+from .locks import lock
 from .rules import MAX_CHARS, Refused, check_no_private_key, check_text, folder_in
 
 WRITABLE = ("brief", "chantier", "role")
@@ -23,8 +24,15 @@ def check_form(text: Text, body: str, author: Author) -> None:
         raise HTTPException(400, "en-tête Yah-Role attendu : on sait toujours quel rôle a changé une consigne")
 
 
+def resolve(conn, text: Text) -> Text:
+    """Le même texte, désigné par l'identifiant de son rôle : on l'a nommé, peut-être d'un ancien nom."""
+    role = actors.named(conn, text.name) if text.kind == "role" else None
+    return Text(text.group, "role", role["name"], role["name_key"]) if role else text
+
+
 def write(conn, text: Text, body: str, author: Author, expected: int) -> dict:
     """L'écriture, dans la transaction de `conn` : verrous, droits, version, puis la nouvelle version."""
+    text = resolve(conn, text)
     lock(conn, text.lock)
     reservations.check_group(conn, text.group, author.machine)
     if text.kind == "role":

@@ -16,6 +16,13 @@ publics, `GET /sessions`) : **403**.
 expiration (401). Une autre zone Cloudflare qui viserait le même serveur ne passe donc pas. Le client envoie
 `CF-Access-Client-Id` et `CF-Access-Client-Secret`.
 
+**Les clés de machine** (`yah/keys.py` ; la page d'approbation et le programme de la machine restent à faire, le jeton durable reste donc en
+service). La machine crée une clé Ed25519 et la garde. `POST /machines/enrol` `{machine, publicKey}` rend `{code, fingerprint, expiresIn, audience}` : le
+code vaut dix minutes et une fois, et la personne le tape sur le site, qui lui montre l'empreinte. Ensuite `POST /machines/token` `{assertion}` rend
+`{token, expiresIn}`, un jeton d'une heure au plus. `assertion` est un JWT EdDSA d'une minute au plus : `iss` l'empreinte, `aud` l'`audience`, `iat`,
+`exp`, et `jti` (16 à 64 caractères) qui ne sert qu'une fois. Un jeton neuf met fin au précédent en quatre minutes. Un refus d'identité est toujours
+**401** ; **403** : machine muette depuis trente jours, ou réseau qui n'est pas le sien ; **429** : trop d'essais.
+
 **Ce que cela garantit, et pas plus.** Un jeton vaut pour une machine de la personne, pas pour un tiers. Le rôle et la
 session sont déclarés par le client : yah ne protège pas contre une session malveillante de la même machine, il rend
 l'auteur de chaque version connu. En particulier, n'importe quelle machine peut changer l'organigramme d'un groupe non
@@ -32,14 +39,20 @@ n'atteste donc pas la personne. Seule l'entrée de yah l'atteste, sur ses pages.
 |---|---|
 | `GET /actors?since=<seq>&status=active\|archived` | `{seq, actors: [...]}` : les acteurs changés depuis `seq`, actifs et archivés sans `status` ; **304** si rien n'a changé. Un filtre `status` sert une lecture, pas un suivi : un rôle qui quitte ce statut n'y est pas rendu |
 | `GET /actors/{rôle}` (+ `/history`) | un acteur, avec `ETag: "<version>"` ; ses versions, la plus récente d'abord |
-| `PUT /actors/{rôle}` `{"group", "manager", "status", "after"?}` | crée le rôle ou le change d'un coup : déplacer, ranger, archiver, rouvrir. L'état s'écrit en entier (422 s'il manque un champ, sauf `after`) ; rend l'acteur |
+| `PUT /actors/{rôle}` `{"group", "manager", "status", "after"?, "name"?}` | crée le rôle ou le change d'un coup : déplacer, ranger, archiver, rouvrir, renommer (`name`). L'état s'écrit en entier (422 s'il manque un champ, sauf `after` et `name`) ; rend l'acteur |
 | `GET`, `PUT /actors/{rôle}/card` `{"body"}` | sa fiche, versionnée ; 404 sans fiche |
 
-Un acteur : `{kind, name, group, manager, rank, status, manages, version, card, seq, author, at}`. `kind`
+Un acteur : `{kind, name, formerNames, group, manager, rank, status, manages, version, card, seq, author, at}`. `kind`
 vaut `role` ou `person` (la personne, `personne`, que rien n'écrit) ; `group` est `null` pour un rôle
 transverse ; `card` est la version de sa fiche, `null` sans fiche ; `author` porte `machine`, `role`,
-`session` et `surface`.
+`session` et `surface` ; `formerNames`, ses anciens noms, du plus ancien au plus récent (`[]` s'il n'en a pas).
 
+- **Renommer** (`name`) : le nom n'est pas l'identifiant du rôle, que yah garde pour lui. Ses fils, sa fiche, son
+  historique, sa place et ses sessions le suivent. **En entrée, un ancien nom vaut partout le nom actuel** : dans un
+  chemin, `Yah-Role`, un destinataire, un manager, le `role` d'une session publiée. **En sortie, yah ne rend que le nom
+  actuel**, sauf dans les textes, dont il ne réécrit que le titre de la fiche (sa première ligne, si c'est l'ancien nom seul), et dans la signature de ce qui était écrit (`author.role`). Le rôle prend une
+  nouvelle version ; sa fiche aussi ; ses fils, les rôles sous lui et les listes de sessions, un nouveau `seq`. 409 : un
+  nom qu'un autre rôle porte ou a porté, ou une session ouverte dont le mod, d'avant 0.91.0, ne suivrait pas ; 422 : un rôle archivé. Il peut reprendre un de ses anciens noms.
 - **Écrire** exige `If-Match: "<version>"`, ou `If-None-Match: *` pour créer : 412 si une autre a écrit
   entre-temps, 428 sans l'un ni l'autre. Toujours sous un `Yah-Role` (400 sinon), sauf le centre. Les
   mêmes règles valent pour tous les textes ci-dessous.
@@ -53,7 +66,7 @@ transverse ; `card` est la version de sa fiche, `null` sans fiche ; `author` por
 - **Archiver ne supprime rien** : le rôle et sa fiche se relisent, et il se rouvre par la même route. Une
   fiche archivée ne s'écrit pas (409).
 - Déplacer un rôle emmène sa fiche. Les versions d'une fiche se suivent d'un groupe à l'autre.
-- Un rôle est unique par sa clé (minuscules, NFC) dans tout yah. Sa phrase est la ligne « Rôle : … » de sa fiche.
+- Un nom, actuel ou ancien, ne désigne qu'un rôle dans tout yah (comparé en minuscules, NFC). Sa phrase est la ligne « Rôle : … » de sa fiche.
 
 ## Groupes (projets)
 
@@ -116,24 +129,24 @@ messages dans l'ordre. Une demande a en plus un **porteur** et un statut. Une t�
 | `POST /threads` | ouvre un fil (corps ci-dessous) ; 201 |
 | `GET /threads?since=<seq>` | `{seq, more, threads}` : les en-têtes des fils changés depuis `seq` ; 304 si rien. `since=0` : ce qui vit encore (demandes ouvertes, fils non lus) |
 | `GET /threads?ids=<a,b>` | jusqu'à 50 fils avec leurs messages, ceux que l'appelant peut lire |
-| `GET /threads?assignee=<nom>&closedSince=<ms>&closedUntil=<ms>` | les demandes closes d'un porteur, les plus récentes d'abord (500 au plus), avec `result` (null pour qui ne peut pas les lire). Remplacé par `GET /history`, retiré dès que plus aucune session ne l'appelle |
 | `GET /threads/{id}` | un fil et ses messages, avec son `ETag` ; 404 pour qui n'a pas à le lire |
 | `GET /actors/{nom}/views` | `{news, now, later, waiting}` : les en-têtes des quatre vues d'un acteur |
 | `POST /threads/{id}/messages` `{"text"?, "choice"?, "upTo"?}` | ajoute un message ; `choice`, le rang d'une option, est la réponse du porteur : la demande est faite |
-| `PATCH /threads/{id}` `{"queue", "after", "priority", "blocking", "due", "reminders", "ref", "owner", "assignee", "starred"}` | range, ordonne, passe à un autre, ou pose l'étoile ; sur `If-Match` |
+| `PATCH /threads/{id}` `{"queue", "after", "priority", "blocking", "due", "reminders", "ref", "owner", "assignee", "starred", "partOf", "startsAfter"}` | range, ordonne, passe à un autre, pose l'étoile, ou range dans un ensemble ; sur `If-Match` |
 | `POST /threads/{id}/close` `{"status": "faite"\|"abandonnee", "result", "upTo"?}` | clôt, avec son résultat ou sa raison ; sur `If-Match` |
-| `POST /threads/{id}/reopen` `{"text"}` | rouvre une demande close, avec la raison ; elle repart en nouvelle chez son porteur |
+| `POST /threads/{id}/reopen` `{"text"}` | rouvre une demande close, avec la raison ; elle revient en « maintenant » chez son porteur |
 | `POST /threads/{id}/read` `{"upTo"}` | l'accusé : lu jusqu'à ce message |
 
 **Numéros.** Un fil porte le numéro de son premier message, et `{id}` est celui d'un fil ou de l'un de ses
 messages. `task` est l'ancien numéro d'une tâche convertie, `null` ailleurs.
 
 **Ouvrir** : `{"kind", "to", "subject", "text"?, "priority"?, "blocking"?, "due"?, "reminders"?, "ref"?, "owner"?, "options"?,
-"about"?, "queue"?, "after"?}`. Une info n'a que `to`, `subject` et `text`.
+"about"?, "queue"?, "after"?, "partOf"?, "startsAfter"?}`. Une info n'a que `to`, `subject` et `text`.
 - `to` : `{"actor": <nom>}`, `{"group": <g>}` ou `{"all": true}` (une info seulement). Une demande à un groupe va à
   son manager : le premier de ses rôles de tête, par rang, qui est manager, sinon le manager de cette tête. Une info à
   plusieurs va à chacun des acteurs actifs à cet instant ; seul son auteur y ajoute un message.
 - `subject` : une ligne de 120 caractères au plus, lisible par toute machine. `text` : obligatoire, sauf à soi.
+- `waitingFor` : ce qu'attend une demande en « plus tard » (`null` ailleurs) ; écrit par l'outil `task`, pas par ces routes.
 - `priority` : `P1` à `P3`. `due` : `AAAA-MM-JJ`. `ref` : une URL `https://`, vers une source qui n'est pas recopiée.
 - `reminders` : jusqu'à 10 dates `AAAA-MM-JJ`, rendues triées et sans doublon ; `[]` les retire. À l'ouverture, pour une
   demande à soi seulement. Refusés (422) : un jour passé, ou aujourd'hui après 8 h ; un rappel après l'échéance, ou une
@@ -145,24 +158,35 @@ messages. `task` est l'ancien numéro d'une tâche convertie, `null` ailleurs.
 - `queue` (`now`, `later`) et `after` (le fil qui précède, `null` pour la tête) : pour une demande à soi, en fin de
   « maintenant » par défaut. `owner` : une personne extérieure (un client) qui doit la faire avancer ; elle est alors
   hors des files, dans « j'attends ».
+- `partOf` : la demande dont celle-ci est une étape, ou une autre de ses étapes. `startsAfter` : l'étape du même ensemble à
+  attendre ; d'ici là, elle est en `later`. Déjà faite, elle ne retarde rien ; abandonnée, **409**.
 
 **Un en-tête** : `{id, seq, version, kind, subject, author, channel, to, assignee, status, queue, rank, starred, priority,
 blocking, due, reminders, returnsOn, urgency, ref, owner, options, about, task, at, changedAt, closedAt, last {id, kind, author, channel, at},
-readers [{actor, upTo, unread}]}`. **Un message** : `{id, kind, author, channel, machine, session, text, choice, detail,
+readers [{actor, upTo, unread}], partOf {id, subject, assignee}, startsAfter, steps [{id, subject, assignee, status, queue, startsAfter,
+blocking, due, isToRead}]}`. Un fil lu avec ses messages donne aussi le `result` de chaque étape close. Une étape qui bouge
+donne un nouveau `seq` à son ensemble. **Un message** : `{id, kind, author, channel, machine, session, text, choice, detail,
 at}` ; `kind` vaut `message`, ou le geste qu'il note : `passee`, `rangee` (par un autre que son porteur : `detail`
 porte ce qui change parmi `queue`, `priority`, `due`, `reminders` ; l'étoile : `{starred}` ; un rappel venu à son jour, sans
-auteur, canal `rappel` : `{queue, reminder}`, et son texte le dit en clair), `faite`, `abandonnee`,
+auteur, canal `rappel` : `{queue, reminder}`, et son texte le dit en clair ;
+les étapes qui avancent, sans auteur, canal `etapes`, de même), `faite`, `abandonnee`,
 `rouverte`. `version` ne change qu'avec l'état du fil ; un message ou une lecture ne lui donne qu'un nouveau `seq`.
 `readers` liste les participants, et `unread` compte ce qu'un autre a écrit après `upTo`.
 
 **Quand, et ce qui presse** (`yah/agenda.py`, dans le fuseau de l'installation). Un client affiche ces deux champs, il ne
 les recalcule pas :
 - `returnsOn` : le jour où la demande revient d'elle-même en tête de « maintenant », ou `null`. C'est son premier rappel ;
-  sans rappel, si elle est en « plus tard », trois jours avant son échéance. Une demande en `later` est donc *datée* si
+  sans rappel, si elle est en « plus tard », trois jours avant son échéance (`noticeDays`). Une demande en `later` est donc *datée* si
   `returnsOn` est rempli.
-- `urgency` : `high` (étoile, bloquante, échéance du jour ou dépassée, ou P1 à faire maintenant), `medium` (P2 à faire
-  maintenant) ou `low`. « À faire maintenant » : en `now`, ou pas encore rangée. Le jour de l'échéance, à minuit, le fil
+- `urgency` : `high` (étoile, bloquante, échéance du jour ou dépassée, ou P1 à faire maintenant dont le jour est venu), `medium` (P2,
+  de même) ou `low`. Le jour est venu quand un rappel est atteint ; sans rappel, trois jours avant
+  l'échéance ; sans date, toujours. De nouvelles dates la remettent à plus tard. « À faire maintenant » : en `now`, ou chez la personne, qui n'a pas de files. Le jour de l'échéance, à minuit, le fil
   prend un nouveau `seq` sans changer de `version` : la relève suffit à garder une copie juste.
+
+**Les réglages** (`yah/preferences.py`). Ces jours, l'heure des rappels, les couleurs et les délais sont choisis par la personne sur `/reglages`
+(les valeurs dites ici sont celles de départ). `GET /preferences` rend `{version, rules}` à une machine : `noticeDays`, `morning`,
+`p1Reached`, `p1Undated`, `p2Reached`, `p2Undated` (`high`, `medium`, `low`), `redStarred`, `redBlocking`, `redDue`, `restMinutes`,
+`infoWakes`, `screenMinutes`. Aucune machine ne les écrit. À chaque changement, toutes les demandes ouvertes prennent un nouveau `seq`.
 
 **Le jour venu**, à partir de 8 h (`yah/recall.py`, un passage par minute) : la demande passe en tête de « maintenant », derrière
 celles qui ont une étoile, ses rappels atteints sont retirés, et un message `rangee` sans auteur la met en Nouvelles de son
@@ -170,18 +194,28 @@ porteur. Plusieurs rappels passés pendant un arrêt de yah ne donnent qu'une an
 extérieure (`owner`) n'a pas de file : elle arrive seulement en Nouvelles, et son échéance seule ne la ramène pas.
 Ranger en `later` une demande dont l'échéance est à trois jours ou moins, sans rappel : **422**, elle reviendrait aussitôt.
 
-**Nouvelles** d'un acteur : les fils où il n'a pas lu le message d'un autre, et les demandes qu'il porte sans les avoir
-rangées. Un message sur une demande déjà rangée la montre aussi en Nouvelles, sans la sortir de sa file ; la clôture
+**L'arrivée** d'une demande chez un rôle (ouverte, passée ou rouverte) : `queue` vaut `now` aussitôt, sans message
+`rangee`. Elle va au bout ; une P1 ou une bloquante, derrière la demande en cours, les étoilées et les pressantes déjà en
+tête. `queue` est `null` pour une demande close, qui attend une personne extérieure (`owner`), ou que porte la personne.
+Tant que son porteur ne l'a jamais lue (son `upTo` dans `readers` est inférieur à `id`), elle est *à lire*, jamais en cours.
+
+**Nouvelles** d'un acteur : les fils où il n'a pas lu le message d'un autre, sauf une demande à lire : elle n'est montrée que dans
+sa file. Un message sur une demande déjà lue la montre aussi en Nouvelles, sans la sortir de sa file ; la clôture
 d'une demande y arrive chez son auteur. Une demande close ne reçoit plus de message : on la rouvre.
 
 **Qui peut quoi.** Un manager agit partout où un rôle placé sous lui le peut, tous groupes confondus.
 - **Lire un corps** : les participants (auteur, destinataires, porteurs successifs, qui y a écrit). Ce qui est adressé
   à la personne se lit de tout poste, pour son bandeau, mais pas d'un agent (`/mcp`). Les en-têtes se lisent de toute machine.
-- **Écrire** : les participants. **Ranger, passer, clore** : le porteur. L'auteur peut seulement **retirer** sa demande
+- **Écrire** : les participants ; la personne, sur sa page, dans toute demande ouverte : elle en devient participante, et la
+  suite va dans sa boîte. **Ranger, passer, clore** : le porteur. L'auteur peut seulement **retirer** sa demande
   (`abandonnee`), et en changer `priority`, `due`, `ref` et `blocking`. **Rouvrir** : l'auteur ou le porteur.
 - Les rappels se posent comme on range : le porteur, ou un manager au-dessus de lui. La personne range, date et change la
   priorité de toute demande que porte un rôle, sur sa page (`POST /demande/{id}/quand`) ; le porteur l'apprend en Nouvelles.
-- Passer (`assignee`, seul dans le `PATCH`) remet la demande en nouvelle chez son nouveau porteur, avec ses rappels.
+- Passer (`assignee`, seul dans le `PATCH`) fait arriver la demande chez son nouveau porteur, avec ses rappels.
+- **Les étapes** ([le modèle](modele.md#les-étapes)). Y ajouter : le porteur de l'ensemble, un manager au-dessus de lui, la personne sur
+  sa page (`POST /demande/{id}/etape`), et qui en porte une ouverte ; sinon **403**. `partOf` et `startsAfter` vont seuls dans le
+  `PATCH` ; `null` sort de l'ensemble, ou n'attend plus. Clore une demande qui a des étapes ouvertes : **409**,
+  `detail {code: "steps_open", ids, message}`. Deux niveaux, une boucle, une étape chez la personne : **422**.
 - **L'étoile** (`starred`, seule dans le `PATCH`) : le porteur ou un manager au-dessus de lui la posent quand la personne le
   demande, jamais l'auteur ; le fil garde qui l'a posée, et l'accueil le dit si ce n'est pas elle. La demande vient en « maintenant », devant celles qui n'en ont pas ; un rang ne classe un fil que parmi
   ceux de sa sorte. Une session ne la retire pas (**403**), ni ne range la demande en « plus tard » (**409**) :
@@ -236,7 +270,7 @@ dans `yah/tools/`, une seule fois. Le client les déclare tels quels et transmet
 
 **Refus** : **422**, `detail` est une phrase écrite pour la session, et rien n'est écrit. **404** : pas d'outil de ce nom.
 
-**À confirmer par la personne** (archiver ou rouvrir un rôle, créer un groupe, créer le rôle d'une session qui n'en a
+**À confirmer par la personne** (archiver, rouvrir ou renommer un rôle, créer un groupe, créer le rôle d'une session qui n'en a
 pas) : **409**, `detail {code: "confirm", title, message, options}`, et rien n'est écrit. Elle n'est posée que pour un geste que yah accepterait. Le client pose la question ; à la
 première option, il renvoie le même appel avec `confirmed: true`. Il ne laisse jamais la session poser `confirmed`
 elle-même ; comme pour l'en-tête du bandeau, yah ne peut pas le prouver.
@@ -259,20 +293,33 @@ Rien ne lui est annoncé : il lit ses demandes (`task`).
 | Appel | Effet |
 |---|---|
 | `PUT /machines/{m}/sessions` `{"sessions": [...], "mod": "0.67.0"}` | remplace la liste de la machine `m` (seulement avec le jeton de `m`) |
-| `GET /sessions?since=<seq>` | les listes de toutes les machines, avec `published_at`, `stale`, `mod` et `open` pour chaque session ; 304 si rien n'a été publié |
+| `GET /sessions?since=<seq>` | les listes de toutes les machines, avec `published_at`, `stale`, `mod` et `open` pour chaque session ; 304 si rien n'a été publié. À côté, `departures` : `[{role, at, machine, sid}]`, la dernière fois qu'une session a quitté chaque rôle actif pour un autre, ou pour aucun. yah le constate entre deux publications ; un renommage n'en est pas un. Un rôle quitté ne se rouvre pas sur une conversation plus ancienne |
 | `GET /team` | l'équipe d'un coup (ci-dessous) ; pas de 304 |
-| `GET /machines/{m}/screens` | `{watched: [sid]}` : les sessions de `m` dont la personne regarde l'écran en ce moment |
-| `PUT /machines/{m}/screens/{sid}` `{text}` | la copie de cet écran, en texte brut (65 536 caractères au plus) ; 409 si personne ne la regarde |
+| `WS /machines/{m}/screens/live` | l'écran des sessions regardées, en direct ; leurs conversations aussi avec `?talks=1` (ci-dessous) |
+
+**La conversation en direct** : les derniers échanges, qui ne partent que pendant que la personne les regarde. Avec `?talks=1`, la même
+liaison que l'écran les porte : yah dit `{"watch": [sid], "talks": [sid]}`, les écrans puis les conversations regardés ; la machine envoie
+`{sid, turns: [{who, text, at}]}` à chaque changement, 40 tours au plus et 8 000 caractères par texte, ou `{sid, unsaid}` : `setting`,
+`closed`, `sign`. `who` : `person` (ce que la personne a tapé), `session` (ce que la session lui a écrit), `step` (ce qu'elle a fait, en
+une ligne, sans commande ni résultat). La page les reçoit par `GET /api/sessions/{sid}/talk`, un flux réservé à la personne. Une machine
+sans ce programme les envoie par son extension : `GET /machines/{m}/talks` rend `{watched: [sid]}` (vide si le programme s'en charge), et
+`PUT /machines/{m}/talks/{sid}` prend `{turns}`, ou répond 409 si personne ne regarde.
 
 **Les modèles de rôle** (`yah/models/*.md`) : ce qui revient d'un projet à l'autre pour
 coo, cto, infra, ship et ui. `GET /models` les rend, `{models: [{name, line, body}]}`. Ils servent d'inspiration à qui
 écrit ou complète une fiche : aucune fiche n'y est reliée, aucune session ne les reçoit d'office. Ils se changent par un
 commit, et ne citent ni client, ni personne, ni serveur.
 
-**La copie d'écran** (`yah/screens.py`) ne vit qu'en mémoire : ni base, ni journal, ni
-sauvegarde. Elle s'efface 20 s après la fermeture de la page, qui s'arrête seule après 10 minutes. Aucune route ne la
-rend à une machine, et rien ne va de la page vers le terminal. yah y masque les secrets de forme connue (jetons, clés
-privées, mots de passe nommés) : un filet, pas une garantie.
+**L'écran en direct** (`yah/direct.py`). Un programme de la machine tient cette connexion avec le jeton de la machine ; un navigateur n'y
+entre pas. yah dit quelles sessions sont regardées, `{"watch": [sid]}`, à la connexion, à chaque changement et toutes les 20 s (la machine l'oublie au bout de 60 s), et rien d'autre : ni
+touche, ni commande, ni terminal. La machine envoie l'écran entier quand il a changé, `{sid, cols, rows, cursor, lines}`, une ligne par
+chaîne, avec les seuls codes de couleur et de style ; ou `{sid, refused}` : `terminal`, `setting`, `closed`, `mask`, `sign`. Un message d'une autre forme
+ferme la connexion ; une nouvelle connexion de la même machine remplace l'ancienne. La machine retire les secrets de forme connue
+avant l'envoi : c'est un filet, pas une garantie. yah ne garde que le dernier écran, en mémoire, tant qu'une page le montre ; la page n'en reçoit que les lignes
+changées (`GET /api/sessions/{sid}/screen`, réservé à la personne, revérifiée toutes les 20 s).
+
+Écran et conversation (`yah/direct.py`) ne vivent qu'en mémoire : ni base, ni journal, ni sauvegarde. Ils s'effacent à la fermeture de
+la page. Aucune route ne les rend à une machine. yah masque aussi les secrets de forme connue d'une conversation, sans garantie.
 
 **Version du mod.** Une publication peut donner `mod` : la version du mod sur le disque de la
 machine (`plugin.json`). Chaque session peut donner la sienne, `mod` : celle qu'elle a chargée, plus
@@ -288,7 +335,8 @@ fin), `renders` (facultatif : les machines de rendu qui l'affichent, 8 au plus ;
 client tmux attaché, `?` pour un client qui ne le dit pas ; hors tmux, sa propre machine ; liste vide,
 affichée nulle part), `link` (facultatif : la conversation dans Claude, `https://claude.ai/code/session_…`). Pour la rejoindre ou la reprendre
 (page « équipe »), facultatifs : `cwd` (son dossier de travail, chemin
-absolu, 1 024 caractères au plus, sans caractère de contrôle) et `terminal`, l'une de deux formes
+absolu, 1 024 caractères au plus, sans caractère de contrôle), `resumable` (`false` : fermée, et sa conversation n'est
+plus sur le disque ; elle compte comme dernière session du rôle, mais ne se reprend pas) et `terminal`, l'une de deux formes
 seulement : `{"kind": "tmux", "session": "<nom>"}` (1 à 120 caractères) ou
 `{"kind": "kitty", "listen": "<KITTY_LISTEN_ON>", "window": <entier ≥ 1>}` (`listen` : « unix:… » ou
 « tcp:… », 1 à 250 caractères imprimables après le préfixe ; un identifiant de fenêtre n'est unique que
@@ -301,13 +349,13 @@ depuis moins de 5 minutes : le mod republie au moins toutes les 2 minutes.
 
 ```json
 {"groups": [{"group": "atelier", "roles": [{
-    "role": "atelier cto", "group": "atelier", "rank": 2048, "version": 4, "card": true,
+    "role": "atelier cto", "formerNames": [], "group": "atelier", "manager": "atelier coo", "rank": 2048, "version": 4, "card": true,
     "open": [{"machine": "serveur", "sid": "…", "state": "working", "terminal": {"kind": "tmux", "session": "atelier cto"}, "cwd": "/data/atelier", "renders": ["portable"], "…": "…"}],
     "resume": null,
     "now": {"id": 57015, "subject": "Coder les fils", "starred": true, "priority": "P1", "blocking": false,
             "due": null, "urgency": "high", "changedAt": 1797900000000},
     "urgent": {"count": 2, "first": {"id": 57015, "subject": "Coder les fils", "…": "…"}},
-    "stalledSince": null,
+    "state": "working", "since": 1797900000000, "stalledSince": null, "waitsOn": ["infra"],
     "counts": {"news": 1, "now": 3, "later": 2, "waiting": 1},
     "waitsPerson": {"open": 1, "blocking": 0}}]}],
  "alone": {"open": [], "waitsPerson": {"open": 0, "blocking": 0}},
@@ -316,17 +364,21 @@ depuis moins de 5 minutes : le mod republie au moins toutes les 2 minutes.
 
 - Les rôles sont les rôles actifs, par rang, avec ou sans fiche (`card`). S'y ajoutent ceux qu'une session
   ouverte fait apparaître sans que yah les connaisse : rangés dans le groupe qu'elle déclare, sinon dans un groupe `null`, en dernier, avec `rank` et `version` à `null`.
+- `manager` : le nom de son manager, d'un autre groupe au besoin, ou `null` (aucun, ou archivé).
 - `version` est celle du rôle, pour `PUT /actors/{rôle}`.
 - Un rôle archivé n'y est pas ; une session ouverte à son nom, ou ce qu'il attend encore de la personne, passent dans `alone`.
 - `open` donne chaque session ouverte du rôle, toutes ses données plus `machine`.
 - `resume` n'est rempli que si aucune session n'est ouverte : c'est la session fermée la plus
-  récente du rôle, toutes machines confondues (`machine`, `sid`, `cwd`, `closedAt`).
-- `now` est la demande en cours du rôle, la première de sa file « maintenant », ou `null` ; `counts`, le nombre de fils
+  récente du rôle, toutes machines confondues (`machine`, `sid`, `cwd`, `closedAt`, `resumable`).
+- `now` est la demande en cours du rôle, la première de sa file « maintenant » qu'il a lue, ou `null` ; `counts`, le nombre de fils
   dans chacune de ses quatre vues ; `waitsPerson`, ses demandes ouvertes à la personne, et combien le bloquent.
 - `urgent` : ce que le rôle a à faire d'abord (`urgency: "high"`), en nombre, et la plus pressante dans `first` (mêmes
   champs que `now`, ou `null`) : l'étoile, puis ce qui bloque, puis l'échéance atteinte, puis les P1.
-- `stalledSince` : depuis quand cette demande est à l'arrêt (lexique), ou `null`. Session fermée : sa fermeture, ou à
+- `state` : l'état du rôle, à afficher tel quel (lexique) : `waiting`, `working`, `idle` ou `closed`. `since` : depuis quand ;
+  fermé, `null` s'il n'a pas tourné ces deux derniers jours.
+- `stalledSince` : depuis quand la session est au repos avec cette demande en cours (lexique), ou `null`. Session fermée : sa fermeture, ou à
   défaut le dernier changement de la demande.
+- `waitsOn` : chez qui le rôle a des demandes ouvertes, les bloquantes d'abord ; jamais la personne, comptée dans `waitsPerson`.
 - `alone` regroupe les sessions ouvertes sans rôle, et ce qu'attendent de la personne d'anciens auteurs sans rôle.
 - Une session fermée d'un rôle que yah ne connaît pas n'apparaît pas.
 - Une session d'une autre machine qui se dit d'un rôle réservé n'apparaît pas, ni ouverte ni à reprendre.

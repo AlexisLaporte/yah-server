@@ -8,7 +8,8 @@ from fastapi import HTTPException
 
 from . import actors, gestures, projects, threads
 from .auth import Author
-from .documents import CHART, check_version, lock
+from .documents import check_version
+from .locks import CHART, lock
 from .rules import key
 
 
@@ -87,7 +88,7 @@ def reopen(conn, name: str, version: int, chosen: set[str], author: Author) -> N
     check_version(version, project["version"])
     if project["status"] != "archived":
         raise HTTPException(409, f"le projet « {name} » est déjà actif")
-    waiting = {row["name_key"]: row for row in archived_roles(conn, name) if row["name_key"] in {key(one) for one in chosen}}
+    waiting = {row["name_key"]: row for row in archived_roles(conn, name) if key(row["name"]) in {key(one) for one in chosen}}
     projects.write(conn, name, "active", project["folder"], author, version)
     while waiting:
         ready = [row for row in waiting.values() if row["manager_key"] not in waiting]

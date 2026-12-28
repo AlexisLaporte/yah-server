@@ -10,13 +10,13 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validat
 
 from .. import actors, gestures, idempotency, threads
 from ..auth import Author, author_of, machine_of
+from ..names import key_of
 from ..pages import Limit
-from ..rules import is_line, key
+from ..rules import is_line
 from .versions import expected_version
 
 router = APIRouter()
 MAX_IDS = 50
-MAX_FOUND = 500
 ABOUT = r"^[a-z0-9][a-z0-9.-]{0,39}$"
 REF = r"^https://[^\s]+$"
 IDS = re.compile(r"^\d{1,18}(,\d{1,18})*$")
@@ -50,6 +50,9 @@ class Fields(Strict):
     owner: str | None = None
     queue: Queue | None = None
     after: int | None = None
+    # La demande dont elle est une étape (ou une autre de ses étapes), et l'étape à attendre.
+    part_of: int | None = Field(default=None, alias="partOf", ge=1, lt=10**18)
+    starts_after: int | None = Field(default=None, alias="startsAfter", ge=1, lt=10**18)
 
     @field_validator("due", "reminders", mode="before")
     @classmethod
@@ -133,25 +136,19 @@ class Read(Strict):
     upTo: int
 
 
-def reader_key(author: Author) -> str | None:
-    return None if author.role is None else key(author.role)
+def reader_key(conn, author: Author) -> str | None:
+    return None if author.role is None else key_of(conn, author.role)
 
 
 @router.get("/threads")
 def find(request: Request, machine: str = Depends(machine_of), since: int = 0, after: int = 0, limit: int = Limit,
-         ids: str | None = Query(default=None, max_length=1000), assignee: str | None = None,
-         closedSince: int = 0, closedUntil: int | None = None, yah_role: str | None = Header(default=None),
+         ids: str | None = Query(default=None, max_length=1000), yah_role: str | None = Header(default=None),
          yah_session: str | None = Header(default=None)):
-    """Trois lectures : la relève (`since`), des fils avec leurs corps (`ids`), les demandes closes d'un
-    porteur (`assignee`). Les deux dernières dépendent de qui lit : Yah-Session, et Yah-Role s'il en a un."""
-    if ids is not None and assignee is not None:
-        raise HTTPException(422, "ids ou assignee, pas les deux")
-    if ids is None and assignee is None:
+    """Deux lectures : la relève (`since`), et des fils avec leurs corps (`ids`), qui dépend de qui lit :
+    Yah-Session, et Yah-Role s'il en a un."""
+    if ids is None:
         return collect(request, since, after, limit)
-    author = author_of(request, machine, yah_role, yah_session, None)
-    if ids is not None:
-        return bodies(request, ids, author)
-    return closed(request, assignee, closedSince, closedUntil, author)
+    return bodies(request, ids, author_of(request, machine, yah_role, yah_session, None))
 
 
 def collect(request: Request, since: int, after: int, limit: int):
@@ -177,24 +174,8 @@ def bodies(request: Request, ids: str, author: Author) -> dict:
     with request.app.state.pool.connection() as conn:
         rows = threads.select(conn, "t.id IN (SELECT thread_id FROM thread_messages WHERE id = ANY(%s))",
                               (list(numbers),), "t.id")
-        rows = threads.readable(conn, actors.chart(conn), rows, reader_key(author))
+        rows = threads.readable(conn, actors.chart(conn), rows, reader_key(conn, author))
         return {"threads": threads.whole(conn, rows)}
-
-
-def closed(request: Request, assignee: str, since: int, until: int | None, author: Author) -> dict:
-    """Les demandes closes d'un porteur entre deux dates (millisecondes), les plus récentes d'abord, 500
-    au plus, avec leur résultat pour qui peut les lire (null sinon)."""
-    with request.app.state.pool.connection() as conn:
-        row = actors.get(conn, key(assignee))
-        if row is None:
-            raise HTTPException(404, f"acteur inconnu : « {assignee} »")
-        rows = threads.select(
-            conn, """t.assignee_key = %s AND t.closed_at >= to_timestamp(%s / 1000.0)
-                     AND (%s::bigint IS NULL OR t.closed_at < to_timestamp(%s / 1000.0))""",
-            (row["name_key"], since, until, until), "t.closed_at DESC, t.id DESC", MAX_FOUND)
-        mine = [one["id"] for one in threads.readable(conn, actors.chart(conn), rows, reader_key(author))]
-        said = threads.results(conn, mine)
-    return {"threads": [{**threads.header(one), "result": said.get(one["id"])} for one in rows]}
 
 
 @router.get("/threads/{number}")
@@ -202,7 +183,7 @@ def read_one(number: int, request: Request, response: Response, author: Author =
     """Le fil et ses messages, par son numéro ou celui d'un de ses messages ; 404 pour qui n'a pas à le lire."""
     with request.app.state.pool.connection() as conn:
         row = threads.one(conn, number)
-        if not threads.readable(conn, actors.chart(conn), [row], reader_key(author)):
+        if not threads.readable(conn, actors.chart(conn), [row], reader_key(conn, author)):
             raise threads.missing(number)
         (out,) = threads.whole(conn, [row])
     response.headers["ETag"] = f'"{row["version"]}"'
@@ -212,7 +193,8 @@ def read_one(number: int, request: Request, response: Response, author: Author =
 @router.get("/actors/{name}/views")
 def read_views(name: str, request: Request, _: str = Depends(machine_of)) -> dict:
     with request.app.state.pool.connection() as conn:
-        row = actors.get(conn, actors.check_name(name))
+        actors.check_name(name)
+        row = actors.named(conn, name)
         if row is None:
             raise HTTPException(404, f"acteur inconnu : « {name} »")
         return threads.views(conn, row["name_key"])

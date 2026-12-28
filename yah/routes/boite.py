@@ -13,8 +13,9 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from .. import actors, agenda, delivery, gestures, threads, ui_boite, ui_demands, ui_tasks
-from ..rules import PERSON, TRANSVERSE, Refused, key
+from .. import actors, agenda, delivery, gestures, progress, threads, ui_boite, ui_demands, ui_equipe, ui_steps, ui_tasks
+from ..rules import PERSON, TRANSVERSE, Refused, is_line, key
+from ..team import team
 from .edit import HEADERS, Person, person_of, respond, same_origin
 
 router = APIRouter()
@@ -40,9 +41,13 @@ def detail(error: Exception) -> tuple[str, int]:
 
 
 @router.get("/")
-def home() -> RedirectResponse:
-    """L'adresse nue de yah mène à l'équipe, la page d'accueil (Access est déjà passé)."""
-    return back("/equipe")
+def home(request: Request) -> RedirectResponse:
+    """L'adresse nue de yah mène à l'équipe, la page d'accueil ; un membre, à la sienne. Qui n'est pas reconnu l'apprend là."""
+    try:
+        is_member = request.app.state.entry.anyone(request).key != PERSON
+    except HTTPException:
+        is_member = False
+    return back("/a-faire" if is_member else "/equipe")
 
 
 @router.get("/boite", response_class=HTMLResponse)
@@ -52,6 +57,11 @@ def index(request: Request, ok: str = "", person: Person = Depends(person_of)) -
     return respond(ui_boite.index(person, waiting, paused, ui_boite.done(ok[:20]), push_key=request.app.state.push.public_key))
 
 
+def crew_of(conn, one: dict) -> dict[str, dict]:
+    """Les rôles et leurs sessions, par nom, pour une demande ouverte que porte un rôle ; vide sinon."""
+    return progress.by_name(team(conn)) if one["status"] == "ouverte" and one["assignee"] != PERSON else {}
+
+
 def thread_view(request: Request, person: Person, number: int, message: str = "", status: int = 200,
                 draft: str = "") -> HTMLResponse:
     with request.app.state.pool.connection() as conn:
@@ -59,18 +69,25 @@ def thread_view(request: Request, person: Person, number: int, message: str = ""
         one = {**threads.whole(conn, [row])[0], "column": agenda.column(row)}
         # Ce qu'elle n'a pas dans sa boîte se lit depuis le projet du rôle qui le porte, sinon qui l'a écrit.
         is_hers = any(reader["actor"] == PERSON for reader in one["readers"])
-        role = None if is_hers else actors.get(conn, key(one["assignee"] or one["author"] or ""))
+        role = None if is_hers else actors.named(conn, one["assignee"] or one["author"] or "")
+        crew = crew_of(conn, one)
+    carrier = crew.get(one["assignee"])
+    known = [name for name, each in crew.items() if each["rank"] is not None]
+    steps, when = ui_steps.section(one, crew, known), ui_tasks.when_form(one)
+    when += ui_steps.pass_form(one, known)
+    # Découpée, ou étape d'une autre : c'est ce qu'on vient y lire. Sinon, de quoi la découper passe après ses dates.
+    arranged = steps + when if one["steps"] or one["partOf"] else when + steps
     trail = "" if is_hers else ui_demands.home(one, role and (role["group_name"] or TRANSVERSE))
     return respond(ui_boite.thread_page(person, one, message, draft, trail, ui_demands.facts(one),
                                         ui_demands.star_button(one, is_named=True),
-                                        ui_tasks.when_form(one), ui_tasks.FORM_STYLE), status)
+                                        arranged, ui_tasks.FORM_STYLE + ui_steps.STYLE,
+                                        ui_equipe.carrier_session(carrier) if carrier else ""), status)
 
 
 @router.get("/demande/{number}", response_class=HTMLResponse)
 @router.get("/boite/{number}", response_class=HTMLResponse)
 def show(number: int, request: Request, ok: str = "", person: Person = Depends(person_of)) -> HTMLResponse:
-    """La personne lit tout échange, même entre deux rôles ; elle n'écrit que
-    dans ceux où elle prend part."""
+    """La personne lit tout échange, même entre deux rôles, et écrit dans toute demande ouverte."""
     return thread_view(request, person, number, ui_boite.done(ok[:20]))
 
 
@@ -185,19 +202,67 @@ async def star_page(number: int, request: Request, person: Person = Depends(pers
     return back(ui_tasks.link(came.path, case) if case in ui_tasks.LISTS else came.path)
 
 
+def add_step(conn, who: gestures.Speaker, number: int, fields: Fields) -> None:
+    """Une étape qu'ajoute la personne, chez le rôle qu'elle choisit."""
+    if not (subject := " ".join(fields.get("subject", "").split())) or not is_line(subject, 120):
+        raise Refused("dire ce qu'il faut faire, en 120 caractères au plus")
+    if key(fields.get("role", "")) in ("", PERSON):
+        raise Refused("choisir le rôle qui s'en charge")
+    gestures.open_thread(conn, who, gestures.Opening("demande", subject, text_of(fields) or subject, actor=fields["role"], part_of=number))
+
+
+@router.post("/demande/{number}/etape", response_class=HTMLResponse, dependencies=[Depends(same_origin)])
+async def step_page(number: int, request: Request, person: Person = Depends(person_of)):
+    fields = await form(request)
+    try:
+        await run_in_threadpool(perform, request, person, lambda conn, who: add_step(conn, who, number, fields))
+    except (HTTPException, Refused) as error:
+        text, status = detail(error)
+        return await run_in_threadpool(thread_view, request, person, number, ui_boite.note("bad", f"Rien n'est ajouté : {text}."), status)
+    return back(f"/demande/{number}?ok=etape")
+
+
+def pass_on(conn, who: gestures.Speaker, number: int, fields: Fields) -> None:
+    """La demande change de porteur, puis le mot s'y écrit : lui seul, et l'auteur, le reçoivent."""
+    if key(fields.get("role", "")) in ("", PERSON):
+        raise Refused("choisir le rôle qui la porte désormais")
+    if not fields.get("version", "").isdigit():
+        raise HTTPException(400, "formulaire incomplet")
+    one = gestures.change(conn, who, number, gestures.Change(given=frozenset({"assignee"}), assignee=fields["role"]), int(fields["version"]))
+    if text := text_of(fields):
+        gestures.write(conn, who, one["id"], text, None)
+
+
+@router.post("/demande/{number}/passer", response_class=HTMLResponse, dependencies=[Depends(same_origin)])
+async def pass_page(number: int, request: Request, person: Person = Depends(person_of)):
+    fields = await form(request)
+    try:
+        await run_in_threadpool(perform, request, person, lambda conn, who: pass_on(conn, who, number, fields))
+    except (HTTPException, Refused) as error:
+        text, status = detail(error)
+        return await run_in_threadpool(thread_view, request, person, number, ui_boite.note("bad", f"Rien n'est changé : {text}."), status)
+    return back(f"/demande/{number}?ok=passer")
+
+
 @router.post("/boite/{number}/{gesture}", response_class=HTMLResponse, dependencies=[Depends(same_origin)])
 async def gesture_page(number: int, gesture: str, request: Request, person: Person = Depends(person_of)):
     if gesture not in GESTURES:
         raise HTTPException(404, "geste inconnu")
     fields = await form(request)
 
+    target = f"/boite?ok={gesture}"
+
     def work(conn, who):
+        nonlocal target
         GESTURES[gesture](conn, who, number, fields)
         gestures.read(conn, who, number, up_to(fields))
+        # Un mot sur la tâche d'un rôle : elle reste devant cette tâche, pas dans sa boîte.
+        if gesture == "message" and threads.one(conn, number)["assignee_key"] not in (None, PERSON):
+            target = f"/demande/{number}?ok=message"
     try:
         await run_in_threadpool(perform, request, person, work)
     except (HTTPException, Refused) as error:
         text, status = detail(error)
         return await run_in_threadpool(thread_view, request, person, number, ui_boite.note("bad", f"Refusé : {text}."),
                                        status, fields.get("text", ""))
-    return back(f"/boite?ok={gesture}")
+    return back(target)

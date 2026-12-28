@@ -5,7 +5,8 @@ Deux entrées, au choix de l'installation ; une seule est réglée, sinon yah ne
 - Cloudflare Access (access.py) : chaque requête, d'une machine ou d'une personne, porte son assertion
   signée ; la personne est reconnue à son adresse e-mail.
     YAH_ACCESS_ISSUER, YAH_ACCESS_AUDIENCE
-    YAH_PEOPLE             « adresse=Nom », séparées par des virgules
+    YAH_PEOPLE             « adresse=Nom », séparées par des virgules : la personne à qui les sessions appartiennent
+    YAH_MEMBERS            de même, facultatif : les membres, qui n'ouvrent que la page « À faire » (todos.py)
 - Un mot de passe : la personne se connecte sur /entrer. Le jeton de machine est alors la seule garde des
   machines : yah doit être servi en https.
     YAH_PASSWORD_HASH      rendu par « yah password » ; le changer ferme toutes les connexions
@@ -14,11 +15,9 @@ Deux entrées, au choix de l'installation ; une seule est réglée, sinon yah ne
 import base64
 import hashlib
 import hmac
-import ipaddress
 import os
 import secrets
 import threading
-import time
 import urllib.parse
 from dataclasses import dataclass
 
@@ -27,6 +26,8 @@ from fastapi import HTTPException, Request
 
 from . import settings
 from .access import Access
+from .limits import Tries
+from .rules import PERSON, key
 
 ASSERTION = "cf-access-jwt-assertion"
 SESSION_S = 7 * 24 * 3600
@@ -40,14 +41,19 @@ SCRYPT = {"n": 2 ** 15, "r": 8, "p": 1, "maxmem": 64 * 1024 * 1024}
 
 @dataclass(frozen=True)
 class Known:
-    """Une personne reconnue : son nom, et l'identifiant de sa connexion."""
+    """Une personne reconnue : son nom, l'identifiant de sa connexion, et sa clé (PERSON, ou celle d'un membre)."""
     name: str
     sub: str
+    key: str = PERSON
 
 
 class ByAccess:
-    def __init__(self, access: Access, people: dict[str, str]):
-        self.access, self.people = access, people
+    def __init__(self, access: Access, owners: dict[str, str], members: dict[str, str] | None = None):
+        self.access, self.owners, self.members = access, owners, members or {}
+        keys = [key(name) for name in self.members.values()]
+        if PERSON in keys or "session" in keys or len({*keys, *map(key, owners.values())}) != len(keys) + len(set(map(key, owners.values()))) \
+                or self.members.keys() & owners.keys():
+            raise RuntimeError("YAH_MEMBERS : une adresse et un nom à soi par membre, absents de YAH_PEOPLE")
 
     def _claims(self, request: Request) -> dict:
         assertion = request.headers.get(ASSERTION)
@@ -62,11 +68,25 @@ class ByAccess:
         self._claims(request)
 
     def person(self, request: Request) -> Known:
+        """Celle à qui les sessions appartiennent : un membre est refusé."""
+        found = self.anyone(request)
+        if found.key != PERSON:
+            raise HTTPException(403, "cette page n'est pas ouverte aux membres : la tienne est /a-faire")
+        return found
+
+    def anyone(self, request: Request) -> Known:
+        """Elle, ou un membre : pour les seules routes de todos.py."""
         claims = self._claims(request)
-        name = self.people.get(str(claims.get("email", "")).lower())
-        if name is None:
-            raise HTTPException(403, "cette page n'est ouverte qu'aux personnes déclarées dans YAH_PEOPLE")
-        return Known(name, str(claims.get("sub") or "inconnu"))
+        email, sub = str(claims.get("email", "")).lower(), str(claims.get("sub") or "inconnu")
+        if email in self.owners:
+            return Known(self.owners[email], sub)
+        if email in self.members:
+            return Known(self.members[email], sub, key(self.members[email]))
+        raise HTTPException(403, "cette page n'est ouverte qu'aux personnes déclarées dans YAH_PEOPLE")
+
+    def people(self) -> dict[str, str]:
+        """Clé → nom, de tous ceux qui entrent."""
+        return {**{PERSON: name for name in self.owners.values()}, **{key(name): name for name in self.members.values()}}
 
 
 class ByPassword:
@@ -77,8 +97,7 @@ class ByPassword:
         self.key = hmac.digest(self.digest, b"yah: connexions", "sha256")
         self.secure = settings.origin().startswith("https://")
         self.cookie = "__Host-yah" if self.secure else "yah"
-        self.tries: dict[str, list[float]] = {}
-        self.lock = threading.Lock()
+        self.tries = Tries(TRIES, AROUND, TRIES_S)
         self.slots = threading.BoundedSemaphore(AT_ONCE)
 
     def admit(self, request: Request) -> None:
@@ -96,30 +115,23 @@ class ByPassword:
         query = f"?{request.url.query}" if request.url.query else ""
         raise HTTPException(303, "connexion requise", headers={"Location": login_link(request.url.path + query)})
 
+    def anyone(self, request: Request) -> Known:
+        """Un mot de passe : une seule personne, aucun membre."""
+        return self.person(request)
+
+    def people(self) -> dict[str, str]:
+        return {PERSON: self.name}
+
     def try_password(self, password: str, address: str) -> bool:
         """429 : trop d'essais depuis cette adresse, ou trop à la fois. Un inconnu qui insiste ne bloque
         que la sienne."""
-        self._count_try(_networks(address))
+        self.tries.count(address)
         if not self.slots.acquire(timeout=WAIT_S):
             raise HTTPException(429, "trop d'essais en même temps : réessayer")
         try:
             return hmac.compare_digest(digest_of(password, self.salt), self.digest)
         finally:
             self.slots.release()
-
-    def _count_try(self, limits: dict[str, int]) -> None:
-        """Vérifier et noter l'essai en un seul geste : des essais simultanés comptent chacun. `limits` : pour chaque
-        réseau de l'adresse, combien d'essais il a."""
-        with self.lock:
-            now = time.monotonic()
-            for one in list(self.tries):
-                self.tries[one] = [at for at in self.tries[one] if now - at < TRIES_S]
-                if not self.tries[one]:
-                    del self.tries[one]
-            if any(len(self.tries.get(who, ())) >= most for who, most in limits.items()):
-                raise HTTPException(429, "trop d'essais : attendre une minute")
-            for who in limits:
-                self.tries.setdefault(who, []).append(now)
 
     def open_login(self, conn) -> str:
         """Une connexion neuve : rend son cookie, dont yah ne garde que l'empreinte."""
@@ -135,18 +147,6 @@ class ByPassword:
 
 def _sha256(token: str) -> bytes:
     return hashlib.sha256(token.encode()).digest()
-
-
-def _networks(address: str) -> dict[str, int]:
-    """Les réseaux qui comptent cet essai, et leur limite. Un abonné IPv6 tient tout un /64, souvent un /48 : ce sont eux
-    qu'on compte, pas chacune de leurs adresses."""
-    try:
-        found = ipaddress.ip_address(address)
-    except ValueError:
-        return {address: TRIES}
-    if found.version == 4:
-        return {address: TRIES}
-    return {str(ipaddress.ip_network((found, size), strict=False)): most for size, most in ((64, TRIES), (48, AROUND))}
 
 
 Entry = ByAccess | ByPassword
@@ -176,13 +176,13 @@ def parse_hash(value: str) -> tuple[bytes, bytes]:
     return found
 
 
-def people_from_env() -> dict[str, str]:
-    """YAH_PEOPLE : « adresse=Nom,adresse=Nom » → {adresse en minuscules: Nom}."""
+def people_from_env(variable: str) -> dict[str, str]:
+    """YAH_PEOPLE, YAH_MEMBERS : « adresse=Nom,adresse=Nom » → {adresse en minuscules: Nom}."""
     people = {}
-    for one in filter(None, (one.strip() for one in os.environ.get("YAH_PEOPLE", "").split(","))):
+    for one in filter(None, (one.strip() for one in os.environ.get(variable, "").split(","))):
         email, _, name = one.partition("=")
         if not email or not name:
-            raise RuntimeError(f"YAH_PEOPLE : « adresse=Nom » attendu, pas {one!r}")
+            raise RuntimeError(f"{variable} : « adresse=Nom » attendu, pas {one!r}")
         people[email.strip().lower()] = name.strip()
     return people
 
@@ -193,7 +193,7 @@ def from_env() -> Entry:
     if by_access and password_hash:
         raise RuntimeError("deux entrées réglées (Cloudflare Access et YAH_PASSWORD_HASH) : n'en garder qu'une")
     if by_access:
-        return ByAccess(Access.from_env(), people_from_env())
+        return ByAccess(Access.from_env(), people_from_env("YAH_PEOPLE"), people_from_env("YAH_MEMBERS"))
     if not password_hash:
         raise RuntimeError("aucune entrée réglée : YAH_ACCESS_ISSUER et YAH_ACCESS_AUDIENCE, ou YAH_PASSWORD_HASH (yah/entry.py)")
     name = os.environ.get("YAH_PERSON", "").strip()

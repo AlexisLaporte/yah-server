@@ -30,11 +30,15 @@ pour le clair, la seconde pour le sombre. Dans un terminal, on prend la couleur 
 | historique | `/history` | les demandes closes et les infos, du plus récent au plus ancien | |
 | famille | `family` | dans l'historique : « entre les rôles », « avec toi » (la personne est l'auteur, la destinataire ou le porteur), « tâches d'un rôle » (une demande à soi) | |
 | porteur | `assignee` | l'acteur qui a la demande à faire : un rôle, ou la personne | |
-| nouvelles | `news` | ce qu'un acteur n'a pas lu, et les demandes qu'il porte sans les avoir rangées | |
+| nouvelles | `news` | ce qu'un acteur n'a pas lu, sauf une demande qui vient d'arriver : elle est déjà en « maintenant » | |
+| à lire | | une demande de « maintenant » que son porteur n'a encore jamais lue ; elle n'est pas en cours, même en tête | « à lire » |
 | étoile | `starred` | une demande à laquelle la personne tient : elle passe devant les autres de « maintenant », et sa session ne la range pas en « plus tard ». Elle la pose sur le site, ou en le disant à une session ; elle seule la retire, sur le site | ★, sans couleur |
-| urgence, remonte | `urgency` | calculée par yah. Rouge, la demande « remonte » : étoile, bloquante, échéance du jour ou dépassée, ou P1 à faire maintenant ; orange : P2 à faire maintenant ; rien : le reste. La couleur ne vient jamais seule : la raison est écrite à côté. Un centre des sessions où l'orange veut dire « t'attend » ne montre que le rouge | barre à gauche du sujet : rouge `#d63d0a` / `#f2724a`, safran `#f0b41e` |
-| à l'arrêt | `stalledSince` | un rôle a une demande en cours, et sa session est au repos depuis dix minutes au moins, ou fermée. Pas s'il attend la personne ou une demande qui le bloque, ni si sa machine est muette | « à l'arrêt depuis 25 min », en gras |
-| maintenant, plus tard | `now`, `later` | les deux files d'un acteur, dans leur ordre ; la première de « maintenant » est en cours. Dans la matrice des tâches, « Now » compte aussi ce qui n'est pas encore rangé | |
+| urgence, remonte | `urgency` | calculée par yah. Rouge, la demande « remonte » : étoile, bloquante, échéance du jour ou dépassée, ou P1 à faire maintenant dont le jour est venu ; orange : P2, de même ; rien : le reste, dont ce qui a un rappel à venir. La couleur ne vient jamais seule : la raison est écrite à côté. Un centre des sessions où l'orange veut dire « t'attend » ne montre que le rouge | barre à gauche du sujet : rouge `#d63d0a` / `#f2724a`, safran `#f0b41e` |
+| maintenant, plus tard | `now`, `later` | les deux files d'un acteur, dans leur ordre ; une demande reçue arrive en « maintenant » ; la première qu'il a lue est en cours | |
+| au repos depuis | `stalledSince` | un rôle a une demande en cours, et sa session est au repos depuis dix minutes au moins, ou fermée. Pas s'il attend la personne ou une demande qui le bloque, ni si sa machine est muette | « au repos depuis 25 min », « session fermée depuis 3 h » : un constat, en gris, la personne n'a rien à y faire |
+| attend | `waitsOn` | les autres rôles, et les personnes extérieures, chez qui un rôle a des demandes ouvertes, les bloquantes d'abord ; jamais la personne | « attend infra » |
+| étape, ensemble | `partOf`, `steps` | une demande découpée (l'ensemble), et les demandes qui la composent, chacune avec son porteur | « 1 étape sur 3 finie », « étape de : … » |
+| attend n° 412 | `startsAfter` | une étape qui démarrera seule quand celle-là sera faite | |
 | rappel | `reminders` | un jour où la demande revient d'elle-même en tête de « maintenant », vers 8 h | « rappel 27/12 » |
 | datée | `returnsOn` | en « plus tard », elle reviendra seule : à son rappel, ou trois jours avant son échéance | « rappel 27/12 », « revient le 02/01 » |
 | j'attends | `waiting` | les demandes ouvertes qu'il a faites à d'autres, et les siennes qu'une personne extérieure doit faire avancer | |

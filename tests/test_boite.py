@@ -1,5 +1,6 @@
 """La boîte de la personne : ce qui l'attend, ce qu'elle y fait, la pause."""
 from conftest import ORIGIN, assertion
+from test_sessions import publish, session
 from test_threads import call, on, start, crew, unread, views  # noqa: F401 (fixture)
 
 
@@ -107,11 +108,39 @@ def test_what_she_typed_shows_no_answer_to_give(app_client, crew):
     assert send(app_client, f"/boite/{typed}/rouvrir", upTo=last(vps, typed)["id"], text="Pas encore").status_code == 303
     assert views(vps, "yah cto")["news"] == [typed]
     between = start(vps, "yah client")["id"]
-    # Un échange entre deux rôles se lit, sans rien à y écrire.
     page = show(app_client, f"/demande/{between}").text
-    assert "corps" in page and "chez yah client" in page and "<textarea" not in page and "Marquer lu" not in page
+    assert "corps" in page and 'portée par <a href="/role/yah%20client"><b>yah client</b></a> · demandée par' in page and "Marquer lu" not in page
     assert 'href="/role/yah%20client"' in page and 'href="/projet/harness"' in page
-    assert send(app_client, f"/boite/{between}/message", upTo=between, text="Et moi").status_code == 403
+
+
+def test_she_writes_on_any_open_task_and_opens_its_session(app_client, crew):
+    vps, link = crew["serveur"], "https://claude.ai/code/session_012abc"
+    task = start(vps, "yah client", role="yah client", text=None, subject="Sa tâche")["id"]
+    page = show(app_client, f"/demande/{task}").text
+    assert "Sa session est fermée" in page and "Écrire à yah client sur cette tâche" in page
+    publish(vps, session("yah client", link=link, terminal={"kind": "tmux", "session": "yah client"}))
+    page = show(app_client, f"/demande/{task}").text
+    assert f'href="{link}"' in page and "Ouvrir la session" in page and 'href="/ecran/' in page
+    publish(vps, session("yah client"))
+    assert "pas de lien vers Claude" in show(app_client, f"/demande/{task}").text
+    done = send(app_client, f"/boite/{task}/message", upTo=task, text="Commence par le <b>mobile</b>")
+    assert (done.status_code, done.headers["location"]) == (303, f"/demande/{task}?ok=message")
+    said = last(vps, task)
+    assert (said["author"], said["channel"], said["text"]) == ("personne", "page", "Commence par le <b>mobile</b>")
+    # Le porteur le reçoit en nouvelle ; sa réponse et la clôture vont dans la boîte de la personne.
+    assert views(vps, "yah client")["news"] == [task] and views(vps, "personne")["news"] == []
+    call(vps, "POST", f"/threads/{task}/messages", "yah client", text="C'est noté")
+    assert views(vps, "personne")["news"] == [task]
+    on(vps, task, "/close", "yah client", status="faite", result="Fini")
+    assert "<textarea" not in show(app_client, f"/demande/{task}").text
+    assert send(app_client, f"/boite/{task}/message", upTo=task, text="Encore").status_code == 409
+    # Une info entre deux rôles se lit, sans rien à y écrire.
+    told = start(vps, "yah client", kind="info")["id"]
+    assert "<textarea" not in show(app_client, f"/demande/{told}").text
+    assert send(app_client, f"/boite/{told}/message", upTo=told, text="Et moi").status_code == 403
+    # Le bandeau d'un poste, lui, ne vaut que là où elle prend déjà part.
+    other = start(vps, "yah client")["id"]
+    assert call(vps, "POST", f"/threads/{other}/messages", None, {"Yah-Channel": "bandeau"}, text="x").status_code == 403
 
 
 def test_only_she_from_yah_acts_here(app_client, crew):
@@ -151,10 +180,15 @@ def test_a_question_taken_back_leaves_her_box_unless_she_wrote_in_it(app_client,
     assert views(laptop, "personne")["news"] == [silent, spoken]
 
 
+def priorities(client):
+    team = client.get("/api/team", headers=as_person()).json()
+    return {one["subject"]: one["starredBy"] for one in team["priorities"]}
+
+
 def test_she_marks_what_she_cares_for(app_client, crew):
     vps = crew["serveur"]
     first, second = (start(vps, "yah client", role="yah client", text=None, subject=one)["id"] for one in ("La première", "La seconde"))
-    assert "J&#x27;y tiens" in show(app_client, f"/demande/{second}").text and "Tes priorités" not in show(app_client, "/equipe").text
+    assert "J&#x27;y tiens" in show(app_client, f"/demande/{second}").text and priorities(app_client) == {}
     path, there = f"/demande/{second}/etoile", {"Referer": f"{ORIGIN}/projet/harness"}
 
     def star(on, **headers):
@@ -166,15 +200,39 @@ def test_she_marks_what_she_cares_for(app_client, crew):
     assert views(vps, "yah client")["news"] == [second]
     call(vps, "POST", f"/threads/{second}/messages", "yah client", text="J'avance")
     assert views(vps, "personne")["news"] == []
-    page = show(app_client, "/equipe").text
-    assert "La seconde" in page[page.index("Tes priorités"):] and "marquée d&#x27;une étoile" in show(app_client, f"/demande/{second}").text
-    assert "étoile posée par" not in page
+    assert priorities(app_client) == {"La seconde": "personne"} and "marquée d&#x27;une étoile" in show(app_client, f"/demande/{second}").text
     assert on(vps, first, role="yah client", method="PATCH", starred=True).status_code == 200
-    assert "étoile posée par yah client" in show(app_client, "/equipe").text
+    assert priorities(app_client)["La première"] == "yah client"
     # Elle seule la retire ; ailleurs que depuis une page de yah, on revient à la demande.
     assert star("0", Referer=f"{ORIGIN}/edit").headers["location"] == f"/demande/{second}"
     assert views(vps, "yah client")["now"] == [first, second]
-    assert "La seconde" not in show(app_client, "/equipe").text
+    assert "La seconde" not in priorities(app_client)
     assert star("2").status_code == 400 and star("1", Origin="https://ailleurs.fr").status_code == 403
     on(vps, second, "/close", "yah client", status="faite", result="Fini")
     assert star("1").status_code == 409
+
+
+def test_she_writes_to_a_role_from_its_page(app_client, crew):
+    vps = crew["serveur"]
+    mine, other = start(vps, "yah client", role="yah client", text=None, subject="Sa tâche")["id"], start(vps, "yah cto", role="yah cto", text=None)["id"]
+    page = show(app_client, "/role/yah%20client").text
+    assert "Écrire à yah client" in page and f'<option value="{mine}"' in page and f'href="/demande/{mine}"' in page
+    assert f'<option value="{other}"' not in page
+    path = "/role/yah%20client/message"
+    # Sur une de ses tâches : dans l'échange de cette tâche.
+    done = send(app_client, path, about=mine, text="Par le mobile d'abord")
+    assert (done.status_code, done.headers["location"]) == (303, f"/demande/{mine}?ok=message")
+    assert (last(vps, mine)["author"], last(vps, mine)["text"]) == ("personne", "Par le mobile d'abord")
+    # Sans tâche : une nouvelle, dont le sujet est la première ligne.
+    done = send(app_client, path, about="", text=f"Prépare {'la suite ' * 20}\r\nDétail")
+    number = int(done.headers["location"].split("/")[2].split("?")[0])
+    made = call(vps, "GET", f"/threads/{number}").json()
+    assert (made["author"], made["assignee"], made["kind"], made["channel"]) == ("personne", "yah client", "demande", "page")
+    assert made["subject"].startswith("Prépare la suite") and made["subject"].endswith(" la…") and len(made["subject"]) <= 120
+    assert made["messages"][0]["text"].endswith("\nDétail") and number in [one for place in ("news", "now") for one in views(vps, "yah client")[place]]
+    # Refusé, le texte reste ; une tâche d'un autre rôle ne se vise pas d'ici.
+    late = send(app_client, path, about=other, text="Mon <b>texte</b>")
+    assert late.status_code == 422 and "ne porte plus cette tâche" in late.text and "Mon &lt;b&gt;texte" in late.text
+    assert send(app_client, path, about="", text="  ").status_code == 422 and send(app_client, path, about="x", text="a").status_code == 400
+    assert app_client.post(path, data={"text": "a"}, headers=as_person("https://ailleurs.fr")).status_code == 403
+    assert "Ses tâches, et lui écrire" in show(app_client, "/edit/harness/role?name=yah%20client").text

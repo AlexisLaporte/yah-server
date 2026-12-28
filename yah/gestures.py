@@ -14,34 +14,14 @@ from dataclasses import dataclass
 from fastapi import HTTPException
 from psycopg.types.json import Jsonb
 
-from . import actors, agenda
+from . import actors, agenda, preferences, steps
 from .auth import Author
-from .documents import check_version, lock
-from .ranking import slot
-from .rules import PERSON, check_text, key
+from .documents import check_version
+from .moves import Speaker, arrival, begin, is_pressing, join, place, say, touch
+from .rules import PERSON, check_text
 from .threads import acts_for, missing, one, participants, readable
 
-LOCK = "threads"
 CLOSED = ("faite", "abandonnee")
-
-
-@dataclass(frozen=True)
-class Speaker:
-    """Qui fait le geste : un rôle actif, ou la personne par la page, le bandeau ou l'invite d'un poste."""
-    key: str | None
-    channel: str
-    machine: str | None
-    session: str | None
-    # Le rôle de la session où la personne tape à l'invite.
-    at_role: str | None = None
-
-    @property
-    def is_person(self) -> bool:
-        return self.key == PERSON
-
-
-def begin(conn) -> None:
-    lock(conn, LOCK)
 
 
 def speaker(conn, author: Author, channel: str | None) -> Speaker:
@@ -61,7 +41,7 @@ def role_of(conn, author: Author) -> str:
     if author.role is None:
         raise HTTPException(409, {"code": "role_required", "message":
                                   "une session sans rôle n'a pas de fils : prends-en un d'abord, par /role <nom>"})
-    row = actors.get(conn, key(author.role))
+    row = actors.named(conn, author.role)
     if row is None or row["status"] != "active":
         raise HTTPException(409, {"code": "role_unknown", "message":
                                   f"« {author.role} » n'est pas un rôle actif de yah : prends-en un autre, par /role <nom>, "
@@ -90,10 +70,15 @@ class Opening:
     queue: str | None = None
     after: int | None = None
     is_placed: bool = False
+    # La demande dont elle est une étape, et l'étape à attendre (steps.py).
+    part_of: int | None = None
+    starts_after: int | None = None
+    # En « plus tard » : ce qu'elle attend.
+    waiting_for: str | None = None
 
 
 def active(conn, name: str) -> str:
-    row = actors.get(conn, key(name))
+    row = actors.named(conn, name)
     if row is None:
         raise HTTPException(404, f"acteur inconnu : « {name} »")
     if row["status"] != "active":
@@ -138,7 +123,7 @@ def open_thread(conn, who: Speaker, wish: Opening) -> dict:
     if who.channel == "invite" and not (is_mine and wish.actor is not None):
         raise HTTPException(422, "à l'invite d'une session, la personne ouvre une demande au rôle de cette session")
     if wish.queue is not None and (not is_mine or wish.owner is not None):
-        raise HTTPException(422, "queue : seulement pour une demande à soi, sans owner ; ailleurs, son porteur la range")
+        raise HTTPException(422, "queue : seulement pour une demande à soi, sans owner ; ailleurs, elle arrive en « maintenant » et son porteur la place")
     if wish.owner is not None and not is_mine:
         raise HTTPException(422, "owner : seulement pour une demande à soi, qu'une personne extérieure doit faire avancer")
     if wish.reminders and not is_mine:
@@ -151,22 +136,44 @@ def open_thread(conn, who: Speaker, wish: Opening) -> dict:
         raise HTTPException(422, "text : obligatoire, sauf pour une demande à soi")
     if wish.text is not None:
         check_text(wish.text, "texte du message")
-    queue = wish.queue or ("now" if is_mine and wish.owner is None else None)
+    whole = first = None
+    if wish.part_of is not None:
+        steps.check_carrier(assignee)
+        whole = steps.whole_for(conn, actors.chart(conn), who, wish.part_of)
+        first = steps.awaited(conn, whole, wish.starts_after)
+    elif wish.starts_after is not None:
+        raise HTTPException(422, "startsAfter va avec partOf")
+    if first is not None and wish.owner is not None:
+        raise HTTPException(422, "startsAfter : la demande attend déjà une personne extérieure")
     number = conn.execute("SELECT nextval('yah_seq') AS id").fetchone()["id"]
-    rank = None if queue is None else place(conn, assignee, queue, number, wish.after, not wish.is_placed)
+    if assignee is None or wish.owner is not None:
+        queue, rank = None, None
+    elif first is not None:
+        queue, rank = "later", place(conn, assignee, "later", number, None, True)
+    elif is_mine:
+        queue = wish.queue or "now"
+        rank = place(conn, assignee, queue, number, wish.after, not wish.is_placed)
+    else:
+        queue, rank = arrival(conn, assignee, number, is_pressing({"priority": wish.priority, "blocking": wish.blocking}))
     dest = "actor" if wish.actor is not None else "all" if wish.to_all else "group"
     check_about(conn, who.key, assignee, wish.about)
     conn.execute(
         """INSERT INTO threads (id, kind, author_key, channel, dest_kind, dest_key, dest_group, assignee_key, subject,
-                                status, queue, rank, priority, blocking, due, reminders, ref, owner, options, about)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                                status, queue, rank, priority, blocking, due, reminders, ref, owner, options, about, part_of,
+                                starts_after, waiting_for)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
         (number, wish.kind, who.key, who.channel, dest, receivers[0] if dest == "actor" else None, wish.group, assignee,
          wish.subject, "ouverte" if assignee else None, queue, rank, wish.priority, wish.blocking, wish.due, reminders, wish.ref,
-         wish.owner, None if wish.options is None else Jsonb(wish.options), wish.about))
+         wish.owner, None if wish.options is None else Jsonb(wish.options), wish.about,
+         whole and whole["id"], first, wish.waiting_for))
     say(conn, number, who, "message", wish.text, number=number)
     for actor_key in receivers:
-        # Ce que la personne vient de taper est déjà sous les yeux de la session.
-        join(conn, number, actor_key, number if is_mine else 0)
+        # Ce que la personne vient de taper est déjà sous les yeux de la session. Une étape qui attend n'est pas encore
+        # à lire : elle le sera en démarrant.
+        join(conn, number, actor_key, number if is_mine or first is not None else 0)
+    if whole is not None:
+        steps.follow(conn, whole, number)
+        touch(conn, whole["id"])
     return one(conn, number)
 
 
@@ -178,12 +185,12 @@ def check_dates(row: dict, due: datetime.date | None, reminders: list[datetime.d
         raise HTTPException(422, "reminders : pas sur une demande que porte la personne, elle est déjà dans sa boîte")
     first = agenda.first_day()
     if late := [one for one in kept if one not in row["reminders"] and one < first]:
-        raise HTTPException(422, f"reminders : le {said(late[0])} est passé, ou son heure ({agenda.MORNING} h) ; le premier jour possible est le {said(first)}")
+        raise HTTPException(422, f"reminders : le {said(late[0])} est passé, ou son heure ({preferences.current().morning} h) ; le premier jour possible est le {said(first)}")
     if kept and due and kept[-1] > due:
         raise HTTPException(422, f"le rappel du {said(kept[-1])} tombe après l'échéance du {said(due)}")
     if queue == "later" and not kept and due and agenda.notice(due) < first:
         raise HTTPException(422, f"à rendre le {said(due)}, elle reviendrait aussitôt : une demande rangée en « plus tard » revient "
-                                 f"{agenda.NOTICE_DAYS} jours avant son échéance. Pose un rappel d'ici là, change l'échéance, "
+                                 f"{preferences.current().noticeDays} jours avant son échéance. Pose un rappel d'ici là, change l'échéance, "
                                  "ou laisse-la en « maintenant »")
     return kept
 
@@ -203,32 +210,6 @@ def check_about(conn, author_key: str | None, assignee: str | None, about: str |
 
 
 # ---------- Écrire, ranger, clore ----------
-
-def say(conn, thread_id: int, who: Speaker, kind: str, text: str | None = None, choice: int | None = None,
-        detail: dict | None = None, number: int | None = None, joins: bool = True) -> int:
-    """Ajoute un message ou un geste au fil ; qui le fait en devient participant, sauf `joins` faux."""
-    row = conn.execute(
-        """INSERT INTO thread_messages (id, thread_id, kind, author_key, channel, machine, session, text, choice, detail)
-           VALUES (coalesce(%s, nextval('yah_seq')), %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
-        (number, thread_id, kind, who.key, who.channel, who.machine, who.session, text, choice,
-         None if detail is None else Jsonb(detail))).fetchone()
-    # Qui arrive dans un fil en écrivant a lu ce qui précède ; un participant garde ce qu'il n'a pas lu.
-    if joins and who.key is not None:
-        join(conn, thread_id, who.key, row["id"])
-    return row["id"]
-
-
-def join(conn, thread_id: int, actor_key: str, up_to: int) -> None:
-    conn.execute("INSERT INTO thread_reads (thread_id, actor_key, message_id) VALUES (%s, %s, %s) ON CONFLICT DO NOTHING",
-                 (thread_id, actor_key, up_to))
-
-
-def touch(conn, thread_id: int, sets: str = "", params: tuple = (), is_new_version: bool = False) -> None:
-    """Un nouveau repère ; un geste qui change l'état du fil lui donne aussi une nouvelle version."""
-    version = ", version = version + 1" if is_new_version else ""
-    conn.execute(f"UPDATE threads SET seq = nextval('yah_seq'), changed_at = now(){version}{sets and ', ' + sets} WHERE id = %s",
-                 (*params, thread_id))
-
 
 def target(conn, number: int, who: Speaker) -> dict:
     """Le fil sur lequel porte un geste. Le bandeau ne vaut la personne que sur la machine de la session qui
@@ -285,7 +266,9 @@ def write(conn, who: Speaker, number: int, text: str | None, choice: int | None,
     if row["kind"] == "demande":
         check_open(row)
     members = participants(conn, [row["id"]])[row["id"]]
-    if not any(acts_for(chart, who.key, member) for member in members):
+    # Sur sa page, la personne écrit dans toute demande ouverte ; elle y entre alors, et la suite va dans sa boîte.
+    is_open_to_her = who.is_person and who.channel == "page" and row["kind"] == "demande"
+    if not is_open_to_her and not any(acts_for(chart, who.key, member) for member in members):
         raise HTTPException(403, f"le fil {row['id']} n'est ni à toi ni à un rôle sous toi")
     if row["dest_kind"] in ("group", "all") and row["kind"] == "info" and not acts_for(chart, who.key, row["author_key"]):
         raise HTTPException(409, "cette info est partie à plusieurs : réponds à son auteur par un nouveau fil")
@@ -317,32 +300,41 @@ def finish(conn, who: Speaker, row: dict, status: str, result: str, choice: int 
     is_withdrawn = status == "abandonnee" and acts_for(chart, who.key, row["author_key"])
     if not is_withdrawn:
         check_carrier(chart, row, who, "clore")
+    steps.check_closed(conn, row)
     number = say(conn, row["id"], who, status, result, choice)
     if who.is_person:
         # Elle répond au fil qu'elle a sous les yeux ; une session, elle, accuse par `read` le corps qu'elle lit.
         advance(conn, row["id"], who.key, number)
-    touch(conn, row["id"], "status = %s, closed_at = now(), queue = NULL, rank = NULL, reminders = '{}'", (status,), True)
+    shut(conn, who, row, status)
     return one(conn, row["id"])
+
+
+def shut(conn, who: Speaker, row: dict, status: str) -> None:
+    touch(conn, row["id"], "status = %s, closed_at = now(), queue = NULL, rank = NULL, reminders = '{}', starts_after = NULL", (status,), True)
+    steps.settle(conn, who, row, status)
 
 
 def signer(conn, author: Author) -> Speaker:
     """Qui archive un rôle depuis un poste : son rôle s'il en a un d'actif, sinon personne en particulier."""
-    row = None if author.role is None else actors.get(conn, key(author.role))
+    row = None if author.role is None else actors.named(conn, author.role)
     return Speaker(row["name_key"] if row and row["status"] == "active" else None, "session", author.machine, author.session)
 
 
 def give_back(conn, who: Speaker, role_keys: list[str], reason: str) -> None:
-    """Les demandes ouvertes des rôles qu'on archive reviennent à leurs auteurs, abandonnées."""
+    """Les demandes ouvertes des rôles qu'on archive reviennent à leurs auteurs, abandonnées ; les étapes qu'elles avaient
+    chez d'autres deviennent des demandes à part."""
     begin(conn)
     rows = conn.execute("SELECT id FROM threads WHERE status = 'ouverte' AND assignee_key = ANY(%s) ORDER BY id",
                         (role_keys,)).fetchall()
     for row in rows:
+        for step in steps.of(conn, row["id"]):
+            steps.leave(conn, step)
         say(conn, row["id"], who, "abandonnee", reason)
-        touch(conn, row["id"], "status = 'abandonnee', closed_at = now(), queue = NULL, rank = NULL, reminders = '{}'", (), True)
+        shut(conn, who, one(conn, row["id"]), "abandonnee")
 
 
 def reopen(conn, who: Speaker, number: int, text: str) -> dict:
-    """Elle repart en nouvelle chez son porteur."""
+    """Elle revient en « maintenant » chez son porteur, comme si elle arrivait."""
     row = target(conn, number, who)
     if row["status"] not in CLOSED:
         raise HTTPException(409, f"le fil {row['id']} n'est pas une demande close")
@@ -351,9 +343,12 @@ def reopen(conn, who: Speaker, number: int, text: str) -> dict:
     if not (acts_for(chart, who.key, row["author_key"]) or acts_for(chart, who.key, row["assignee_key"])):
         raise HTTPException(403, "seuls l'auteur et le porteur d'une demande la rouvrent, ou un manager au-dessus d'eux")
     active(conn, row["assignee_name"])
+    if row["part_of"] is not None and one(conn, row["part_of"])["status"] != "ouverte":
+        raise HTTPException(409, f"l'ensemble de cette étape, la demande {row['part_of']}, est clos : le rouvrir d'abord")
     check_about(conn, row["author_key"], row["assignee_key"], row["about"], row["id"])
     say(conn, row["id"], who, "rouverte", text)
-    touch(conn, row["id"], "status = 'ouverte', closed_at = NULL", (), True)
+    place_ = (None, None) if row["owner"] is not None else arrival(conn, row["assignee_key"], row["id"], is_pressing(row), row["starred"])
+    touch(conn, row["id"], "status = 'ouverte', closed_at = NULL, queue = %s, rank = %s", place_, True)
     return one(conn, row["id"])
 
 
@@ -371,10 +366,17 @@ class Change:
     owner: str | None = None
     assignee: str | None = None
     starred: bool | None = None
+    part_of: int | None = None
+    starts_after: int | None = None
+    # En « plus tard » : ce qu'elle attend.
+    waiting_for: str | None = None
 
 
 # Ce que la personne change elle-même, sur la page d'une demande que porte un rôle.
 ARRANGED = frozenset({"queue", "priority", "due", "reminders"})
+
+
+PUT_BY_PERSON = "la personne l'a rangée là"
 
 
 def change(conn, who: Speaker, number: int, wish: Change, expected: int) -> dict:
@@ -384,10 +386,14 @@ def change(conn, who: Speaker, number: int, wish: Change, expected: int) -> dict
     check_open(row)
     check_version(expected, row["version"])
     chart = actors.chart(conn)
+    if stepped := {name: getattr(wish, name) for name in ("part_of", "starts_after") if name in wish.given}:
+        if len(stepped) != len(wish.given):
+            raise HTTPException(422, "partOf et startsAfter vont seuls")
+        return steps.attach(conn, chart, who, row, stepped)
     is_author = who.key == row["author_key"]
     if "blocking" in wish.given and not is_author:
         raise HTTPException(403, "blocking : seul l'auteur de la demande le pose et le retire")
-    is_arranged = who.channel == "page" and wish.given <= ARRANGED
+    is_arranged = who.channel == "page" and wish.given <= ARRANGED | {"assignee"}
     if not is_arranged and (wish.given & {"queue", "after", "reminders", "owner", "assignee"}
                             or (wish.given - {"blocking", "starred"} and not is_author)):
         check_carrier(chart, row, who, "ranger ou passer")
@@ -405,13 +411,16 @@ def change(conn, who: Speaker, number: int, wish: Change, expected: int) -> dict
         raise HTTPException(422, "owner retiré : dire dans quelle file la demande revient (queue)")
     if row["owner"] is not None and "owner" not in wish.given and wish.given & {"queue", "after"}:
         raise HTTPException(422, f"la demande attend « {row['owner']} » : retirer owner pour la ranger")
-    sets = {name: getattr(wish, name) for name in ("priority", "blocking", "due", "ref", "owner") if name in wish.given}
+    sets = {name: getattr(wish, name) for name in ("priority", "blocking", "due", "ref", "owner", "waiting_for") if name in wish.given}
     if wish.given & {"queue", "due", "reminders"}:
         kept = check_dates(row, wish.due if "due" in wish.given else row["due"],
                            (wish.reminders or []) if "reminders" in wish.given else None,
                            wish.queue or (row["queue"] if "reminders" in wish.given else None))
         if "reminders" in wish.given:
             sets["reminders"] = kept
+    if wish.given & {"due", "reminders"}:
+        # De nouvelles dates : le rappel déjà venu ne compte plus.
+        sets["recalled_on"] = None
     if wish.given & {"queue", "after"}:
         queue = wish.queue or row["queue"]
         if queue is None:
@@ -421,6 +430,13 @@ def change(conn, who: Speaker, number: int, wish: Change, expected: int) -> dict
                                                    "after" not in wish.given, row["starred"])}
     elif wish.owner is not None:
         sets |= {"queue": None, "rank": None}
+    if sets.get("queue") == "later" and "waiting_for" not in sets:
+        # La raison d'une fois d'avant ne vaut plus.
+        sets["waiting_for"] = PUT_BY_PERSON if who.is_person else None
+    elif who.is_person and row["queue"] == "later" and row["waiting_for"] is None and "queue" not in sets and wish.given & {"queue", "due", "reminders"}:
+        sets["waiting_for"] = PUT_BY_PERSON
+    if sets.get("queue", "later") != "later":
+        sets["starts_after"] = None
     told = arranged(sets)
     if who.key != row["assignee_key"] and ((who.is_person and told) or told.get("queue") or "reminders" in told):
         # La personne n'entre pas dans le fil pour autant : ses messages n'iront pas dans sa boîte.
@@ -450,7 +466,7 @@ def star(conn, who: Speaker, row: dict, on: bool) -> dict:
         return row
     sets: dict[str, object] = {"starred": on}
     if on and row["owner"] is None and row["queue"] != "now":
-        sets |= {"queue": "now", "rank": place(conn, row["assignee_key"], "now", row["id"], None, True, True)}
+        sets |= {"queue": "now", "rank": place(conn, row["assignee_key"], "now", row["id"], None, True, True), "starts_after": None}
     # La personne n'entre pas dans le fil pour autant : ses messages n'iront pas dans sa boîte.
     say(conn, row["id"], who, "rangee", detail={"starred": on}, joins=not who.is_person)
     touch(conn, row["id"], ", ".join(f"{name} = %s" for name in sets), tuple(sets.values()), True)
@@ -459,42 +475,39 @@ def star(conn, who: Speaker, row: dict, on: bool) -> dict:
 
 def pass_on(conn, who: Speaker, row: dict, wish: Change) -> dict:
     if wish.given != {"assignee"}:
-        raise HTTPException(422, "assignee va seul : passée, la demande arrive en nouvelle chez son porteur, qui la range")
+        raise HTTPException(422, "assignee va seul : passée, la demande arrive en « maintenant » chez son porteur, qui la place")
     receiver = active(conn, wish.assignee)
     if receiver == row["assignee_key"]:
         raise HTTPException(422, f"« {row['assignee_name']} » la porte déjà")
     if receiver == PERSON and row["author_key"] == PERSON:
         raise HTTPException(422, "cette demande vient de la personne : clos-la, ou ouvre une demande à la personne")
+    if receiver == PERSON:
+        if row["part_of"] is not None:
+            steps.check_carrier(receiver)
+        steps.check_closed(conn, row)
     check_about(conn, row["author_key"], receiver, row["about"])
     name = actors.get(conn, receiver)["name"]
-    say(conn, row["id"], who, "passee", detail={"from": row["assignee_name"], "to": name})
-    join(conn, row["id"], receiver, 0)
+    is_waiting = row["starts_after"] is not None
+    # La personne n'entre pas dans le fil pour autant : ses messages n'iront pas dans sa boîte.
+    said_ = say(conn, row["id"], who, "passee", detail={"from": row["assignee_name"], "to": name}, joins=not who.is_person)
+    join(conn, row["id"], receiver, said_ if is_waiting else 0)
     # Ses rappels la suivent, sauf chez la personne : elle est déjà dans sa boîte.
-    touch(conn, row["id"], "assignee_key = %s, queue = NULL, rank = NULL, owner = NULL, reminders = %s",
-          (receiver, [] if receiver == PERSON else row["reminders"]), True)
+    place_ = (("later", place(conn, receiver, "later", row["id"], None, True)) if is_waiting else
+              arrival(conn, receiver, row["id"], is_pressing(row), row["starred"]))
+    touch(conn, row["id"], "assignee_key = %s, queue = %s, rank = %s, owner = NULL, reminders = %s",
+          (receiver, *place_, [] if receiver == PERSON else row["reminders"]), True)
+    steps.passed(conn, one(conn, row["id"]))
     return one(conn, row["id"])
 
 
-def place(conn, actor_key: str, queue: str, number: int, after: int | None, is_last: bool, starred: bool = False) -> int:
-    """Le rang du fil dans la file de cet acteur : à la fin, ou après le fil `after` (None : en tête). Les
-    demandes étoilées passent devant : un rang ne classe un fil que parmi celles de sa sorte."""
-    queued = conn.execute("""SELECT id, rank, starred FROM threads WHERE assignee_key = %s AND queue = %s AND id <> %s
-                             ORDER BY rank, id""", (actor_key, queue, number)).fetchall()
-    others = [row for row in queued if row["starred"] == starred]
-    if is_last:
-        at = len(others)
-    elif after is None:
-        at = 0
-    elif any(row["id"] == after and row["starred"] != starred for row in queued):
-        at = len(others) if starred else 0
-    else:
-        at = next((i for i, row in enumerate(others, 1) if row["id"] == after), None)
-        if at is None:
-            raise HTTPException(422, f"after : {after} n'est pas une autre demande de cette file")
-    rank, moved = slot([row["rank"] for row in others], at)
-    for row, new in zip(others, moved or []):
-        touch(conn, row["id"], "rank = %s", (new,))
-    return rank
+def bring_in(conn) -> int:
+    """Fait arriver en « maintenant » les demandes ouvertes qui attendaient d'être rangées, avant que ce soit la règle.
+    Sans message dans leur fil : personne n'a rien fait. Lancé au démarrage du service."""
+    rows = conn.execute("""SELECT * FROM threads WHERE status = 'ouverte' AND queue IS NULL AND owner IS NULL
+                           AND assignee_key <> %s ORDER BY id""", (PERSON,)).fetchall()
+    for row in rows:
+        touch(conn, row["id"], "queue = %s, rank = %s", arrival(conn, row["assignee_key"], row["id"], is_pressing(row), row["starred"]), True)
+    return len(rows)
 
 
 def read(conn, who: Speaker, number: int, up_to: int) -> dict:

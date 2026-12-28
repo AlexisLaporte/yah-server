@@ -6,14 +6,18 @@ est « ce jour est atteint », pas « c'est l'heure ».
 """
 import logging
 import threading
-from datetime import date
+from datetime import date, timedelta
 
 from . import agenda
-from .gestures import Speaker, begin, place, say, touch
+from .moves import Speaker, begin, place, say, touch
+from .preferences import current, load
+from .space import Space, enter
+from .steps import tell_late
 
 PERIOD_S = 60
 YAH = Speaker(None, "rappel", None, None)
-BACK = f"""status = 'ouverte' AND coalesce(reminders[1], CASE WHEN queue = 'later' THEN due - {agenda.NOTICE_DAYS} END) <= %s"""
+# Suivi du nombre de jours avant l'échéance, puis du jour atteint.
+BACK = """status = 'ouverte' AND starts_after IS NULL AND coalesce(reminders[1], CASE WHEN queue = 'later' THEN due - %s::int END) <= %s"""
 
 log = logging.getLogger("yah.recall")
 
@@ -22,10 +26,10 @@ def bring_back(conn) -> int:
     """Ramène les demandes dont le jour est atteint, une annonce chacune même si plusieurs rappels sont passés.
     La plus pressante finit en tête. Celle qui attend une personne extérieure n'a pas de file : elle arrive en nouvelle."""
     day = agenda.reached()
-    rows = conn.execute(f"SELECT * FROM threads WHERE {BACK} ORDER BY rank DESC NULLS FIRST, id DESC", (day,)).fetchall()
+    rows = conn.execute(f"SELECT * FROM threads WHERE {BACK} ORDER BY rank DESC NULLS FIRST, id DESC", (current().noticeDays, day)).fetchall()
     for row in sorted(rows, key=agenda.weight, reverse=True):
         detail: dict[str, object] = {"reminder": agenda.returns_on(row).isoformat()}
-        sets: dict[str, object] = {"reminders": [one for one in row["reminders"] if one > day]}
+        sets: dict[str, object] = {"reminders": [one for one in row["reminders"] if one > day], "recalled_on": day}
         if row["owner"] is None:
             detail["queue"] = "now"
             sets |= {"queue": "now", "rank": place(conn, row["assignee_key"], "now", row["id"], None, False, row["starred"])}
@@ -41,19 +45,21 @@ def why(row: dict) -> str:
 
 
 def turn_day(conn, day: date) -> int:
-    """Les demandes à rendre ce jour changent d'urgence sans changer d'état : un nouveau repère suffit
-    pour que chaque poste les relise."""
-    return conn.execute("UPDATE threads SET seq = nextval('yah_seq') WHERE status = 'ouverte' AND due = %s", (day,)).rowcount
+    """Les demandes à rendre ce jour, ou dont l'échéance approche, changent d'urgence sans changer d'état : un nouveau
+    repère suffit pour que chaque poste les relise."""
+    return conn.execute("UPDATE threads SET seq = nextval('yah_seq') WHERE status = 'ouverte' AND due IN (%s, %s)",
+                        (day, day + timedelta(days=current().noticeDays))).rowcount
 
 
 class Clock(threading.Thread):
-    def __init__(self, pool, marks):
+    def __init__(self, pool, marks, space: Space | None = None):
         super().__init__(name="yah-recall", daemon=True)
-        self.pool, self.marks = pool, marks
+        self.pool, self.marks, self.space = pool, marks, space or Space()
         self.stopped = threading.Event()
         self.day: date | None = None
 
     def run(self) -> None:
+        enter(self.space)
         while not self.stopped.wait(PERIOD_S):
             try:
                 self.tick()
@@ -65,12 +71,13 @@ class Clock(threading.Thread):
         """Un passage ; rend le nombre de demandes ramenées ou relues."""
         day = agenda.today()
         with self.pool.connection() as conn:
-            is_late = conn.execute(f"SELECT EXISTS (SELECT 1 FROM threads WHERE {BACK}) AS found", (agenda.reached(),)).fetchone()["found"]
+            load(conn)
+            is_late = conn.execute(f"SELECT EXISTS (SELECT 1 FROM threads WHERE {BACK}) AS found", (current().noticeDays, agenda.reached())).fetchone()["found"]
             if day == self.day and not is_late:
                 return 0
             with conn.transaction():
                 begin(conn)
-                changed = bring_back(conn) + (turn_day(conn, day) if day != self.day else 0)
+                changed = bring_back(conn) + (turn_day(conn, day) + tell_late(conn, day) if day != self.day else 0)
         self.day = day
         self.marks.advance("threads")
         return changed
