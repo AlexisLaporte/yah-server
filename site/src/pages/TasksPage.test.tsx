@@ -107,3 +107,14 @@ test("à son tour, le mot qui le lui donne et les réponses passent avant l'éch
   fireEvent.click(screen.getByRole('button', { name: "L'échange d'avant · 2 messages" }))
   expect([...screen.getByRole('list', { name: "L'échange d'avant" }).querySelectorAll('p')].map(one => one.textContent)).toEqual(['Une précision.', 'Première demande.'])
 })
+
+test('une tâche confiée se rend d’un bouton, et « Plus tard » range au jour touché', async () => {
+  held = { ...base, options: [], can: ['answer', 'done', 'handOver', 'putOff'] }
+  show()
+  fireEvent.click(await screen.findByRole('button', { name: 'Plus tard' }))
+  expect(screen.queryByRole('button', { name: 'Répondre' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Autre chose' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Demain' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Non, fais-le toi' }))
+  await waitFor(() => expect(sent.map(one => one.path)).toEqual(['/api/tasks/1204/put-off', '/api/tasks/1204/hand-over']))
+})

@@ -1,31 +1,26 @@
 import { PLACE } from '@/lib/place'
 import { useEffect, useState } from 'react'
 import type { useGesture } from '@/api/tasks'
-import { FIELD } from '@/components/Panes'
+import { Later } from '@/components/Later'
 import { Button } from '@/components/ui/button'
 import { answerSaid, nameOf, type WholeTask } from '@/lib/tasks'
-import { dayText, nextDay } from '@/lib/todos'
 
 export type Act = ReturnType<typeof useGesture>
 type Given = { task: WholeTask; act: Act; today: string }
 
 /** Ce qu'elle peut faire d'un appui. Le geste attendu d'abord, « Plus tard » à côté, le reste sous « Autre chose ». */
 export function TaskAct({ task, act, today }: Given) {
-  const [panel, setPanel] = useState<'later' | 'more' | null>(null), [on, setOn] = useState(nextDay(today))
+  const [isMore, setIsMore] = useState(false)
   const can = new Set(task.can), { upTo } = task, isBusy = act.isPending
-  const go = (to: string, given: Record<string, unknown> = {}) => act.mutate({ to, ...given }, { onSuccess: () => setPanel(null) })
-  const options = can.has('answer') ? task.options : [], who = nameOf(task.partner ?? task.author)
+  const go = (to: string, given: Record<string, unknown> = {}) => act.mutate({ to, ...given }, { onSuccess: () => setIsMore(false) })
+  const options = can.has('answer') ? task.options : []
   const isHers = task.assignee === 'personne'
-  // Un rendez-vous se range jusqu'à son jour ; sans date à venir, elle choisit le sien.
-  const later = task.due && task.due > today ? task.due : null
   const isAway = isHers && task.column === 'dated'
   const others = [
     can.has('done') && !isHers && { said: "C'est fait", go: () => go('done', { upTo }) },
-    can.has('handOver') && { said: `Non, ${who} la fait seul`, go: () => go('hand-over', { upTo }) },
     can.has('close') && { said: 'Fermer sans répondre', go: () => go('close', { upTo }) },
   ].filter(one => !!one)
-  const toggle = (one: 'later' | 'more') => setPanel(panel === one ? null : one)
-  if (!options.length && !others.length && !['done', 'read', 'undo', 'putOff'].some(one => can.has(one as 'done'))) return null
+  if (!options.length && !others.length && !['done', 'read', 'undo', 'putOff', 'handOver'].some(one => can.has(one as 'done'))) return null
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap gap-2">
@@ -33,20 +28,15 @@ export function TaskAct({ task, act, today }: Given) {
           <Button key={option} variant={choice === 0 ? 'primary' : 'outline'} disabled={isBusy} className="w-full py-2 whitespace-normal sm:w-auto sm:shrink" onClick={() => go('answer', { choice, upTo })}>{option}</Button>
         ))}
         {can.has('done') && isHers && <Button variant={options.length ? 'outline' : 'primary'} disabled={isBusy} onClick={() => go('done', { upTo })}>C'est fait</Button>}
+        {can.has('handOver') && <Button disabled={isBusy} onClick={() => go('hand-over', { upTo })}>Non, fais-le toi</Button>}
         {can.has('read') && <Button disabled={isBusy} onClick={() => go('read', { upTo })}>Marquer lu</Button>}
         {can.has('undo') && <Button disabled={isBusy} onClick={() => go('undo')}>Annuler « C'est fait »</Button>}
-        {can.has('putOff') && (isAway ? <Button disabled={isBusy} onClick={() => go('put-off', { until: null, upTo })}>La reprendre maintenant</Button>
-          : later ? <Button disabled={isBusy} onClick={() => go('put-off', { until: later, upTo })}>Lu, revient {dayText(later, today)}</Button>
-          : <Button disabled={isBusy} aria-expanded={panel === 'later'} onClick={() => toggle('later')}>Plus tard</Button>)}
-        {others.length > 0 && <Button variant="ghost" aria-expanded={panel === 'more'} onClick={() => toggle('more')}>Autre chose</Button>}
+        {can.has('putOff') && (isAway
+          ? <Button disabled={isBusy} onClick={() => go('put-off', { until: null, upTo })}>La reprendre maintenant</Button>
+          : <Later today={today} due={task.due} isBusy={isBusy} onPick={until => go('put-off', { until, upTo })} />)}
+        {others.length > 0 && <Button variant="ghost" aria-expanded={isMore} onClick={() => setIsMore(!isMore)}>Autre chose</Button>}
       </div>
-      {panel === 'later' && (
-        <form className="flex flex-wrap items-center gap-2" onSubmit={event => { event.preventDefault(); go('put-off', { until: on, upTo }) }}>
-          <input type="date" required min={nextDay(today)} value={on} onChange={event => setOn(event.target.value)} aria-label="Le jour où elle revient" className={`${FIELD} w-auto`} />
-          <Button type="submit" disabled={isBusy || !on}>Ranger jusque-là</Button>
-        </form>
-      )}
-      {panel === 'more' && <ul className="flex flex-col rounded-xl border border-line px-3">{others.map(one => (
+      {isMore && <ul className="flex flex-col rounded-xl border border-line px-3">{others.map(one => (
         <li key={one.said} className="border-b border-hair last:border-0"><button type="button" disabled={isBusy} onClick={one.go} className="min-h-11 w-full text-left text-sm font-semibold hover:underline">{one.said}</button></li>
       ))}</ul>}
     </div>

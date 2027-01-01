@@ -5,19 +5,18 @@ import type { components } from '@/api/schema'
 import { openCard } from '@/lib/card'
 import { cn } from '@/lib/cn'
 import { lasting } from '@/lib/time'
-import { dayText, nextDay } from '@/lib/todos'
+import { dayText } from '@/lib/todos'
 import { Agent, Problem, Told, type Act } from './Awaiting'
+import { Later } from './Later'
 import { Button } from './ui/button'
 
 /** Une tâche qu'un agent lui confie, seule ou à deux : la dire faite ne demande aucun mot. */
 export function Confided({ task, today, onAct, isOpen }: { task: components['schemas']['Asked']; today: string; onAct: (one: Act) => void; isOpen?: boolean }) {
-  const finish = useFinish(), answer = useAnswer(), handOver = useHandOver(), putOff = usePutOff(), [on, setOn] = useState<string | null>(null), [isWriting, setIsWriting] = useState(false), [text, setText] = useState('')
+  const finish = useFinish(), answer = useAnswer(), handOver = useHandOver(), putOff = usePutOff(), [isWriting, setIsWriting] = useState(false), [text, setText] = useState('')
   const who = task.role ?? 'la session', isBusy = finish.isPending || finish.isSuccess || answer.isPending || answer.isSuccess || handOver.isPending || handOver.isSuccess || putOff.isPending || putOff.isSuccess
   const send = () => answer.mutate({ id: task.id, upTo: task.upTo, text }, {
     onSuccess: () => onAct({ id: task.id, said: task.isShared ? `Réponse envoyée à ${who}, qui reprend la tâche.` : `Réponse envoyée à ${who}. La tâche est finie.` }),
   })
-  // Un rendez-vous se range jusqu'à son jour ; sans date à venir, elle choisit le sien.
-  const later = task.due && task.due > today ? task.due : null
   const range = (until: string) => putOff.mutate({ id: task.id, upTo: task.upTo, until }, { onSuccess: () => onAct({ id: task.id, said: `Rangée : elle revient ${dayText(until, today)}.` }) })
   return (
     <section aria-label={task.subject} aria-current={isOpen || undefined} onClick={openCard} className={cn('mt-3 cursor-pointer rounded-2xl border border-line p-4 lg:px-5', isOpen && 'border-ink bg-card ring-1 ring-ink')}>
@@ -54,15 +53,7 @@ export function Confided({ task, today, onAct, isOpen }: { task: components['sch
           <Button className="flex-1 sm:flex-none sm:px-6" disabled={isBusy} onClick={() => setIsWriting(true)}>Répondre</Button>
           {task.canHandOver && <Button className="flex-1 sm:flex-none sm:px-6" disabled={isBusy}
             onClick={() => handOver.mutate({ id: task.id, upTo: task.upTo }, { onSuccess: () => onAct({ id: task.id, said: `Rendue à ${who}, qui la fait seul.` }) })}>Non, fais-le toi</Button>}
-          <Button variant="ghost" disabled={isBusy} onClick={() => (later ? range(later) : setOn(on ? null : nextDay(today)))} aria-expanded={later ? undefined : on !== null}>
-            {later ? `Lu, revient ${dayText(later, today)}` : 'Plus tard'}
-          </Button>
-          {on !== null && (
-            <form className="flex w-full flex-wrap items-center gap-2" onSubmit={event => { event.preventDefault(); range(on) }}>
-              <input type="date" required min={nextDay(today)} value={on} onChange={event => setOn(event.target.value)} aria-label="Le jour où elle revient" className="min-h-11 rounded-full border border-line bg-desk px-3.5 text-base lg:text-sm" />
-              <Button type="submit" disabled={isBusy || !on}>Ranger jusque-là</Button>
-            </form>
-          )}
+          <Later variant="ghost" today={today} due={task.due} isBusy={isBusy} onPick={range} />
         </div>
       )}
       <Problem error={finish.error ?? answer.error ?? handOver.error ?? putOff.error} />

@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, expect, test, vi } from 'vitest'
 import { queries } from '@/api/queries'
@@ -138,13 +138,16 @@ test('une tâche confiée se rend à son agent, d’un bouton', async () => {
   expect(await screen.findByText('Rendue à jardin chef, qui la fait seul.')).toBeDefined()
 })
 
-test('une tâche datée se range d’un clic jusqu’à son jour, une autre jusqu’au jour choisi', async () => {
+test('« Plus tard » ouvre les jours, et un appui range jusqu’au jour choisi', async () => {
   const [task] = busy.awaiting.tasks
   const sent = open(<TodoPage />, mare, 200, { ...busy, awaiting: { ...busy.awaiting, tasks: [{ ...task, due: '2027-01-05' }, { ...task, id: 32, subject: 'Rendre les livres' }], putOff: [{ id: 40, subject: 'Recevoir l’expert', role: 'maison chef', group: 'maison', returnsOn: '2027-01-13', due: '2027-01-13' }] } })
   expect((await screen.findByRole('link', { name: /Recevoir l’expert.*13\/01/ })).getAttribute('href')).toBe('/boite/40')
-  fireEvent.click(screen.getByRole('button', { name: /^Lu, revient mar\. 05\/01/ }))
-  fireEvent.click(screen.getByRole('button', { name: 'Plus tard' }))
-  fireEvent.click(screen.getByRole('button', { name: 'Ranger jusque-là' }))
+  const card = (name: string) => within(screen.getByRole('region', { name }))
+  fireEvent.click(card(task!.subject).getByRole('button', { name: 'Plus tard' }))
+  fireEvent.click(card(task!.subject).getByRole('button', { name: 'Le 5 janvier, jour prévu' }))
+  fireEvent.click(card('Rendre les livres').getByRole('button', { name: 'Plus tard' }))
+  fireEvent.click(card('Rendre les livres').getByRole('button', { name: 'Autre jour' }))
+  fireEvent.click(card('Rendre les livres').getByRole('button', { name: 'Ranger jusque-là' }))
   await vi.waitFor(() => expect(sent).toEqual([['/api/tasks/30/put-off', { upTo: 31, until: '2027-01-05' }], ['/api/tasks/32/put-off', { upTo: 31, until: '2026-12-30' }]]))
 })
 

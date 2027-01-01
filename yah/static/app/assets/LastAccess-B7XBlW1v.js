@@ -1,0 +1,1 @@
+import{V as e}from"./index-CGKZbS5R.js";var t=e(),n=({name:e})=>t.jsxs(`p`,{className:`text-sm`,children:[`Si c'est le dernier accès de `,e,` et que votre lien vient d'une invitation, ce lien est coupé aussi : il faudra l'inviter de nouveau.`]});export{n as t};
