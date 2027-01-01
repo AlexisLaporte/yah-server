@@ -1,5 +1,5 @@
 """L'outil send : écrire à un autre rôle (une demande, une info, ou dans un fil), et lire ses fils."""
-from .. import departures, gestures, members, settings, threads
+from .. import departures, gestures, members, settings, spread, threads
 from ..mask import masked
 from ..routes.sessions import snapshots
 from ..rules import PERSON, key
@@ -23,6 +23,10 @@ PARAMETERS = {
     "to": {"type": "string", "description": (
         "send : le rôle destinataire (ex. « atelier cto »), sans machine ; absent pour reply_to")},
     "to_group": {"type": "string", "description": "send, au lieu de to : un groupe ; une demande va alors à son manager"},
+    "to_team": {"type": "string", "description": (
+        "send, au lieu de to, pour le chef d'une équipe : une demande à tous ses rôles, en un geste ; chacun reçoit une étape, et tu n'as qu'un bilan, quand toutes "
+        "sont closes. Avec subject, message et at_once")},
+    "at_once": {"type": "number", "description": "send, avec to_team : combien de rôles y travaillent à la fois (défaut 3, 20 au plus) ; les autres attendent, et le suivant démarre dès qu'un finit"},
     "to_person": {"type": "string", "description": (
         "send, au lieu de to : une autre personne liée à la tienne, par son nom ; avec subject, message, due et rien d'autre. Rien ne part : ta personne "
         "relit et envoie, puis te rend la réponse")},
@@ -92,6 +96,8 @@ def run(call: Call, given: dict) -> str:
         return f"Écrit dans le fil n° {one['id']} « {words.clip(one['subject'], 80)} » : {readers} en Nouvelles."
     if "to_person" in given:
         return prepare(call, given)
+    if "to_team" in given:
+        return share(call, given)
     return write(call, given)
 
 
@@ -109,6 +115,30 @@ def prepare(call: Call, given: dict) -> str:
         found = call.propose(call.role, name, title, body, fields(given, "due").get("due"))
     return (f"Demande à {found} préparée, pas envoyée : ta personne la relit sur sa page « Entre vous », et l'envoie ou non. Elle te rendra la réponse, "
             "qui t'arrivera comme une demande.")
+
+
+def share(call: Call, given: dict) -> str:
+    """Une demande à toute une équipe, par son chef."""
+    only(given, "send avec to_team", "to_team", "at_once", "kind", "subject", "message", "priority", "about", "due", "ref")
+    need(given.get("kind", "demande") == "demande", "to_team : une demande ; une info va à un rôle, à un groupe ou à tous.")
+    at_once = whole(given.get("at_once", 3))
+    need(at_once and at_once <= spread.MOST_AT_ONCE, f"at_once : de 1 à {spread.MOST_AT_ONCE}.")
+    wish = gestures.Opening(kind="demande", subject=subject(given), text=text(given, "message", "Il faut message : lisible sans le contexte de cette session."),
+                            **fields(given, "priority", "about", "due", "ref"))
+    steps: list[dict] = []
+
+    def gesture(who):
+        one, opened = spread.open_spread(call.conn, who, str(given["to_team"]).strip(), wish, at_once)
+        steps.extend(opened)
+        return one
+
+    call.hold()
+    one = call.gesture("envoi", gesture, arrives=True)
+    names = [words.who(each["assignee_name"]) for each in steps]
+    later = f" Ensuite, un à un : {', '.join(names[at_once:])}." if names[at_once:] else ""
+    return (f"Demande n° {one['id']} confiée à l'équipe « {str(given['to_team']).strip()} », {len(names)} étape{'s' if len(names) > 1 else ''}. En « maintenant » chez "
+            f"{', '.join(names[:at_once])}.{later} Rien à suivre : elle te revient quand toutes sont closes, avec le résultat de chacune. Qui n'est pas concerné clôt la "
+            "sienne en le disant.")
 
 
 def write(call: Call, given: dict) -> str:

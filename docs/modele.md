@@ -136,6 +136,9 @@ Un travail partagé est une demande découpée en étapes, pas une demande recop
   une à côté de la sienne. Une demande déjà ouverte peut entrer dans un ensemble, ou en sortir.
 - Une étape peut en **attendre** une autre. Elle reste alors en « plus tard », sans date, et arrive en « maintenant », à lire,
   quand celle-là est faite. Si celle-là est abandonnée, elle ne démarre pas, et le porteur de l'ensemble le sait.
+- **Une demande à toute une équipe.** Le chef la confie en un geste : une étape par rôle, et il dit combien avancent à la fois. Dès qu'une se clôt,
+  faite ou abandonnée, la suivante démarre ; une étape rangée, ou qui attend un humain, n'occupe pas de place. Pas dans une équipe de métier, où
+  la mission dit quoi faire.
 - **Ce que sait le porteur de l'ensemble.** Une étape faite ne s'annonce pas : l'ensemble la montre, avec son résultat. Il est
   prévenu d'une étape abandonnée, d'un message écrit dans une étape, d'une étape bloquante faite, d'une échéance passée
   (une fois), et quand toutes sont closes. Une étape n'est pas dans ses « J'attends », sauf si elle le bloque.

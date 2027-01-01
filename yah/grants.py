@@ -76,7 +76,7 @@ GRANTS: Rights = {
     "threads": {"SELECT": ALL, "INSERT": (
         "id", "kind", "author_key", "channel", "dest_kind", "dest_key", "dest_group", "assignee_key", "subject", "status",
         "queue", "rank", "priority", "blocking", "due", "reminders", "ref", "owner", "options", "about", "part_of", "starts_after", "waiting_for",
-        "human_group",
+        "human_group", "at_once",
     ), "UPDATE": (
         "seq", "version", "assignee_key", "status", "queue", "rank", "starred", "priority", "blocking", "due", "reminders",
         "ref", "owner", "changed_at", "closed_at", "part_of", "starts_after", "waiting_for", "recalled_on", "human_group", "partner_key", "options",

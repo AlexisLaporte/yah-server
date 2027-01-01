@@ -75,6 +75,8 @@ class Opening:
     starts_after: int | None = None
     # En « plus tard » : ce qu'elle attend.
     waiting_for: str | None = None
+    # Un ensemble confié à toute une équipe : combien d'étapes avancent à la fois (spread.py).
+    at_once: int | None = None
     # Écrite par un humain d'un groupe : ce groupe (humans.py).
     human_group: str | None = None
     # Écrite à un rôle par un programme à lui : sa session ne l'a pas lue.
@@ -192,12 +194,12 @@ def open_thread(conn, who: Speaker, wish: Opening) -> dict:
     conn.execute(
         """INSERT INTO threads (id, kind, author_key, channel, dest_kind, dest_key, dest_group, assignee_key, subject,
                                 status, queue, rank, priority, blocking, due, reminders, ref, owner, options, about, part_of,
-                                starts_after, waiting_for, human_group)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                                starts_after, waiting_for, human_group, at_once)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
         (number, wish.kind, who.key, who.channel, dest, receivers[0] if dest == "actor" else None, wish.group, assignee,
          wish.subject, "ouverte" if assignee else None, queue, rank, wish.priority, wish.blocking, wish.due, reminders, wish.ref,
          wish.owner, None if wish.options is None else Jsonb(wish.options), wish.about,
-         whole and whole["id"], first, wish.waiting_for, group))
+         whole and whole["id"], first, wish.waiting_for, group, wish.at_once))
     if first is not None:
         tell_awaited(conn, number)
     # Un programme n'est pas le rôle : signé de lui, ce message serait déjà lu.

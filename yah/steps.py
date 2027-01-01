@@ -169,7 +169,11 @@ def settle(conn, who: Speaker, row: dict, status: str) -> None:
     if row["part_of"] is None:
         return
     whole = one(conn, row["part_of"])
-    following = [each for each in of(conn, whole["id"]) if each["starts_after"] == row["id"]]
+    if whole["at_once"] and whole["status"] == "ouverte":
+        following = []
+        relay(conn, who, whole, row)
+    else:
+        following = [each for each in of(conn, whole["id"]) if each["starts_after"] == row["id"]]
     if status == "faite":
         for each in following:
             start(conn, each, f"L'étape {named(row)} est finie{closer(conn, who)} à toi.")
@@ -180,6 +184,24 @@ def settle(conn, who: Speaker, row: dict, status: str) -> None:
                           "démarrera pas seule : fais-la démarrer, ou abandonne-la.", {"stuck": row["id"], "why": "blocked"})
     elif not of(conn, whole["id"]) and who.key != whole["assignee_key"]:
         tell(conn, whole, "Toutes ses étapes sont closes : à toi de conclure.", {"done": True}, comes_back=True)
+
+
+def relay(conn, who: Speaker, whole: dict, closed: dict) -> None:
+    """Dans une demande faite à toute une équipe, une étape close, faite ou abandonnée, laisse sa place à la suivante. Une étape rangée en « plus tard »
+    ou en attente d'un humain n'occupe pas de place."""
+    left = of(conn, whole["id"])
+    family = {closed["id"], *(each["id"] for each in left)}
+    # Celle qui attend autre chose qu'une étape de l'ensemble a été rangée par son porteur : elle reviendra de là.
+    waiting = [each for each in left if each["starts_after"] in family]
+    running = [each for each in left if each["queue"] == "now"]
+    free = max(whole["at_once"] - len(running), 0)
+    for each in waiting[:free]:
+        start(conn, each, f"Une place s'est libérée : l'étape {named(closed)} est close{closer(conn, who)} à toi.")
+    # Celles qui attendaient l'étape close attendent désormais une étape qui avance.
+    ahead = (waiting[:free] or running)
+    for each in waiting[free:]:
+        if each["starts_after"] == closed["id"]:
+            touch(conn, each["id"], "starts_after = %s", (ahead[-1]["id"],), True)
 
 
 def tell(conn, whole: dict, text: str, detail: dict, comes_back: bool = False) -> None:
