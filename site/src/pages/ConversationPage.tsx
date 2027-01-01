@@ -7,6 +7,7 @@ import { RoleHead } from '@/components/RoleHead'
 import { Pending, Shell } from '@/components/Shell'
 import { Talk } from '@/components/Talk'
 import { WriteTo } from '@/components/WriteTo'
+import { AgentPanes } from '@/components/agent/AgentPanes'
 
 const NEAR_PX = 80
 // Une machine sans liaison ouverte envoie en moins de 15 s. Passé ce temps, elle ne l'envoie pas.
@@ -42,7 +43,7 @@ function Conversation({ page }: { page: RolePage }) {
     <>
       <div ref={box} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 lg:px-6"
         onScroll={({ currentTarget: it }) => { isAtEnd.current = it.scrollHeight - it.scrollTop - it.clientHeight < NEAR_PX }}>
-        {!session && <p className="text-mute">Aucune session ouverte : sa conversation se lira ici quand elle le sera.</p>}
+        {!session && <p className="text-mute">{role.startup ? "Sa session n'a pas fini de démarrer" : 'Aucune session ouverte'} : sa conversation se lira ici ensuite.</p>}
         {session && !turns && (
           <p className="max-w-2xl text-mute">
             {missing(why, isLate, session.machine, page.project)}
@@ -70,8 +71,10 @@ export function ConversationPage() {
   return (
     <Shell isConversation>
       <title>{`Conversation de ${page.role.name} · yah`}</title>
-      <RoleHead page={page} tab="talk" />
-      <Conversation key={page.role.name} page={page} />
+      <AgentPanes current={page.role.name}>
+        <RoleHead page={page} tab="talk" />
+        <Conversation key={page.role.name} page={page} />
+      </AgentPanes>
     </Shell>
   )
 }

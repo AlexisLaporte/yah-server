@@ -38,7 +38,7 @@ def said(row: dict, group: str | None) -> str:
     if row["status"] != row["old_status"]:
         return f"{name} archivé" if row["status"] == "archived" else f"{name} rouvert"
     if row["group_name"] != row["old_group"]:
-        return f"{name} arrive de {row['old_group'] or 'hors projet'}" if row["group_name"] == group \
+        return f"{name} arrive de {row['old_group'] or 'hors groupe'}" if row["group_name"] == group \
             else f"{name} part vers {row['group_name'] or 'les rôles transverses'}"
     if row["manager_key"] != row["old_manager"]:
         return f"{name} passe sous {row['manager_name']}" if row["manager_key"] else f"{name} n'a plus de manager"
@@ -47,9 +47,9 @@ def said(row: dict, group: str | None) -> str:
 
 def said_of_project(row: dict) -> str:
     if row["old_status"] is None:
-        return "Projet créé"
+        return "Groupe créé"
     if row["status"] != row["old_status"]:
-        return "Projet archivé" if row["status"] == "archived" else "Projet rouvert"
+        return "Groupe archivé" if row["status"] == "archived" else "Groupe rouvert"
     if row["folder"] != row["old_folder"]:
         return f"Dossier de travail : {row['folder'] or 'aucun'}"
     return ""

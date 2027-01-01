@@ -1,6 +1,7 @@
 """Le rendu HTML d'un rôle et de sa session, dans les pages d'un projet, d'un rôle et d'une demande : mêmes règles que ui.py,
 tout est échappé, aucun script. Noms, signes et couleurs : docs/lexique.md. L'accueil est dans site/."""
 import shlex
+import urllib.parse
 
 from .routes.sessions import UNKNOWN_RENDER
 from .team import activity, role_state, since
@@ -70,6 +71,11 @@ def resume_command(resume: dict) -> str:
     return f"cd {shlex.quote(resume['cwd'])} && {command}" if resume.get("cwd") else command
 
 
+def page_link(name: str) -> str:
+    """La page d'un rôle dans l'application : le bouton qui l'ouvre y est."""
+    return f"/equipe/{urllib.parse.quote(name, safe='')}"
+
+
 def said_of(session: dict) -> tuple[str, str]:
     return STATES[activity(session)]
 
@@ -88,9 +94,18 @@ def open_links(session: dict) -> str:
     return f'<span class="see">{"".join(links)}</span>' if links else ""
 
 
+def startup_said(startup) -> str:
+    """Sa session n'a pas démarré : la question qui l'arrête, et où y répondre."""
+    if startup.reason == "trust" and startup.folder:
+        return f"Sa session attend ta réponse sur {startup.machine}\u00a0: faire confiance au dossier {startup.folder}\u00a0?"
+    return f"Sa session attend ta réponse à son écran, sur {startup.machine}."
+
+
 def carrier_session(role: dict) -> str:
     """La session d'un rôle, à ouvrir dans Claude, ou pourquoi elle ne s'ouvre pas : sur la page d'une demande qu'il porte."""
     if not role["open"]:
+        if startup := role["door"]["startup"]:
+            return f'<p class="small" style="margin: 0; overflow-wrap: anywhere">{esc(startup_said(startup))}</p>'
         return '<p class="small muted" style="margin: 0">Sa session est fermée : elle lira ton message en se rouvrant.</p>'
     shown = []
     for one in role["open"]:
@@ -107,9 +122,9 @@ def carrier_session(role: dict) -> str:
 
 def counted(role: dict) -> str:
     """Ses demandes en comptes : ce qui n'est pas rangé, ses deux files, et ce qu'il attend."""
-    counts = role["counts"]
-    words = (("news", "nouvelle"), ("now", "maintenant"), ("later", "plus tard"), ("waiting", "attendue"))
-    return " · ".join(f"{counts[place]} {word}{'s' if place in ('news', 'waiting') and counts[place] > 1 else ''}"
+    counts = {**role["counts"], "news": role["counts"]["news"] - role["counts"]["infos"]}
+    words = (("news", "nouvelle"), ("infos", "info"), ("now", "maintenant"), ("later", "plus tard"), ("waiting", "attendue"))
+    return " · ".join(f"{counts[place]} {word}{'s' if place in ('news', 'infos', 'waiting') and counts[place] > 1 else ''}"
                       for place, word in words if counts[place])
 
 
@@ -157,13 +172,18 @@ def role_row(role: dict, asked: list[dict], depth: int = 0) -> str:
         cmd_label, see = "Rejoindre", "".join(map(open_links, role["open"]))
         when = f'{age(last)}{f" · {shown}" if shown else ""}'
         closed = ""
+    elif startup := role["door"]["startup"]:
+        sign, said = STATES["waiting"]
+        where, when, command, cmd_label, closed = startup.machine, "arrêté au démarrage", "", "", ""
+        see = f'<span class="small" style="overflow-wrap: anywhere">{esc(startup_said(startup))}</span>'
     else:
         sign, said = "off", "fermé"
         resume = role["resume"]
         where = resume["machine"] if resume else "—"
         when = f"fermé {moment(resume['closedAt'])}" if resume else NEVER
         command = f"↺ {resume_command(resume)}" if resume and resume["resumable"] else ""
-        cmd_label, see, closed = "Reprendre", "", " closed"
+        cmd_label, closed = "Reprendre", " closed"
+        see = f'<span class="see"><a href="{esc(page_link(role["role"]))}">Ouvrir ›</a></span>' if role["door"]["canOpen"] else ""
     counts = counted(role)
     tasks = "".join((current(role), f'<span class="counts">{esc(counts)}</span>' if counts else ""))
     cmd = (f'<span class="cmd-label">{cmd_label}</span><code class="cmd" title="{esc(command)}">{esc(command)}</code>'
@@ -177,16 +197,16 @@ def role_row(role: dict, asked: list[dict], depth: int = 0) -> str:
 
 
 def columns() -> str:
-    return ('<div class="role cols" aria-hidden="true"><span>Rôle</span><span>État</span><span>Machine</span>'
+    return ('<div class="role cols" aria-hidden="true"><span>Agent</span><span>État</span><span>Machine</span>'
             '<span>Depuis</span><span>Demandes</span><span>Voir, rejoindre ou reprendre</span></div>')
 
 
 def tabs(current: str, active: int, archived: int) -> str:
     """Les projets actifs ou archivés, et créer un projet."""
-    return ('<div class="actions"><nav class="tabs" aria-label="Projets">' + "".join(
+    return ('<div class="actions"><nav class="tabs" aria-label="Groupes">' + "".join(
         f'<a href="{href}"{" aria-current=\"page\"" if page == current else ""}>{name} · {count}</a>'
         for page, name, href, count in (("equipe", "Actifs", "/equipe", active), ("archives", "Archivés", "/archives", archived)))
-        + '</nav><a class="btn primary" href="/projets/nouveau">Nouveau projet</a></div>')
+        + '</nav><a class="btn primary" href="/projets/nouveau">Créer un groupe</a></div>')
 
 
 def asked_by(waiting: list[dict]) -> dict[str, list[dict]]:

@@ -1,9 +1,11 @@
 """L'outil send : écrire à un autre rôle (une demande, une info, ou dans un fil), et lire ses fils."""
-from .. import departures, gestures, threads
+from .. import departures, gestures, members, settings, threads
+from ..mask import masked
 from ..routes.sessions import snapshots
 from ..rules import PERSON, key
 from . import words
-from .call import Call, action_of, fields, flag, need, only, step_fields, subject, text
+from .words import SUBJECT_MAX, plain
+from .call import Call, action_of, fields, flag, need, only, step_fields, subject, text, told, whole
 
 NAME = "send"
 DESCRIPTION = (
@@ -21,6 +23,9 @@ PARAMETERS = {
     "to": {"type": "string", "description": (
         "send : le rôle destinataire (ex. « atelier cto »), sans machine ; absent pour reply_to")},
     "to_group": {"type": "string", "description": "send, au lieu de to : un groupe ; une demande va alors à son manager"},
+    "to_person": {"type": "string", "description": (
+        "send, au lieu de to : une autre personne liée à la tienne, par son nom ; avec subject, message, due et rien d'autre. Rien ne part : ta personne "
+        "relit et envoie, puis te rend la réponse")},
     "to_all": {"type": "boolean", "description": "send, au lieu de to : une info pour tous les rôles"},
     "kind": {"type": "string", "enum": ["demande", "info"], "description": (
         "send : demande (un travail, que son porteur clôt) ou info (à lire à son prochain tour)")},
@@ -44,7 +49,8 @@ PARAMETERS = {
     "id": {"type": "number", "description": "read : le numéro du fil, ou d'un de ses messages"},
     "ids": {"type": "array", "items": {"type": "number"}, "description": "read : plusieurs numéros (50 au plus)"},
     "full": {"type": "boolean", "description": (
-        "read : true pour le fil entier ; sinon, les seuls messages nouveaux pour ton rôle")},
+        "read : true pour revoir aussi les anciens messages, par pages, les derniers d'abord ; sinon, les seuls nouveaux pour ton rôle")},
+    "before": {"type": "number", "description": "read, avec full : la page d'avant ce message, le repère que donne la réponse"},
 }
 # Un agent n'a pas l'extension : rien ne lui est annoncé.
 AGENT_DESCRIPTION = (
@@ -54,25 +60,55 @@ AGENT_DESCRIPTION = (
     "subject : la ligne qui l'annonce. Écris le message nu, sans en-tête ni signature : yah dit qui l'envoie. action read (id, ou "
     "ids pour plusieurs) lit ce qui t'est arrivé et pose l'accusé. Tes demandes et leurs suites : l'outil task. Pour la personne : "
     "l'outil ask.")
+# Ce qui s'ajoute, et ce qui change, avec YAH_DELEGATES.
+DELEGATES = ("Dans une demande, un message ne réveille que celui dont c'est le tour ; les autres le lisent à leur prochain tour. S'il te faut une réponse, donne le tour "
+             "(outil task, turn).")
+WITH_DELEGATES = {
+    "to": ("send : le rôle destinataire (ex. « atelier cto »), sans machine. Avec reply_to : à qui tu t'adresses, parmi ceux qui suivent la demande "
+           "(« personne » pour la tienne) ; lui seul l'a en Nouvelles, sans que rien soit caché aux autres"),
+    "reply_to": "send : écrit dans ce fil (son numéro, ou celui d'un de ses messages), sans kind",
+}
 MAX_READ = 50
+# Une page d'un fil relu en entier, en caractères ; plusieurs fils se la partagent.
+PAGE = 12_000
 
 
 def run(call: Call, given: dict) -> str:
     action = action_of(given, ("send", "read"), "send")
     if action == "read":
-        only(given, action, "id", "ids", "full")
+        only(given, action, "id", "ids", "full", "before")
         raws = given.get("ids", [given.get("id")])
         raws = raws.split(",") if isinstance(raws, str) else raws
         need(isinstance(raws, list) and 1 <= len(raws) <= MAX_READ, f"ids : 1 à {MAX_READ} numéros.")
-        return read(call, [call.number(one, "ids" if "ids" in given else "id") for one in raws], flag(given, "full"))
+        return read(call, [call.number(one, "ids" if "ids" in given else "id") for one in raws], flag(given, "full"), before_of(given))
     if "reply_to" in given:
-        only(given, "send avec reply_to", "reply_to", "message")
+        only(given, "send avec reply_to", "reply_to", "message", *(("to",) if settings.has_delegates() else ()))
         body = text(given, "message", "Il faut message : ce que tu écris dans le fil.")
         number = call.number(given["reply_to"], "reply_to")
+        to = [str(given["to"]).strip().removeprefix("@")] if given.get("to") else None
         call.hold()
-        one = call.gesture(f"fil n° {number}", lambda who: gestures.write(call.conn, who, number, body, None))
-        return f"Écrit dans le fil n° {one['id']} « {words.clip(one['subject'], 80)} » : ses participants l'ont en Nouvelles."
+        one = call.gesture(f"fil n° {number}", lambda who: gestures.write(call.conn, who, number, body, None, to=to))
+        readers = f"{words.who(to[0])} l'a" if to else "ses participants l'ont"
+        return f"Écrit dans le fil n° {one['id']} « {words.clip(one['subject'], 80)} » : {readers} en Nouvelles."
+    if "to_person" in given:
+        return prepare(call, given)
     return write(call, given)
+
+
+def prepare(call: Call, given: dict) -> str:
+    """Une demande à une autre personne : elle attend, dans le commun, que celle de la session la relise. Écrite là en dernier : un refus annule tout."""
+    only(given, "send avec to_person", "to_person", "subject", "message", "due")
+    need(call.propose, "to_person : ce yah n'a qu'une personne ; pour la tienne, outil ask.")
+    title, body = (masked(plain(one)) for one in (subject(given), text(given, "message", "Il faut message : ce que lira l'autre personne, sans le contexte de cette session.")))
+    name, by = plain(str(given["to_person"])).strip(), " Elle vient d'un assistant : le nom de son rôle est déclaré, pas vérifié." if call.is_agent else ""
+    call.hold()
+    wish = gestures.Opening(kind="info", subject=words.clip(f"À relire avant l'envoi à {name} : {title}", SUBJECT_MAX), actor=PERSON,
+                            text=f"J'ai préparé une demande à {name}. Rien n'est parti : relis-la, puis envoie-la ou non, sur {settings.origin()}/personnes{by}")
+    call.gesture("envoi", lambda who: gestures.open_thread(call.conn, who, wish))
+    with told("to_person"):
+        found = call.propose(call.role, name, title, body, fields(given, "due").get("due"))
+    return (f"Demande à {found} préparée, pas envoyée : ta personne la relit sur sa page « Entre vous », et l'envoie ou non. Elle te rendra la réponse, "
+            "qui t'arrivera comme une demande.")
 
 
 def write(call: Call, given: dict) -> str:
@@ -124,16 +160,26 @@ def woken(conn, role: str) -> str:
     return " ; aucune session de ce rôle n'est connue sur les machines : rien ne la rouvrira tant qu'une session ne prend pas ce rôle"
 
 
-def read(call: Call, numbers: list[int], is_full: bool) -> str:
+def before_of(given: dict) -> int | None:
+    if given.get("before") is None:
+        return None
+    before = whole(given["before"])
+    need(before and "ids" not in given and given.get("full", True) is True, "before : le numéro d'un message, avec id et full true.")
+    return before
+
+
+def read(call: Call, numbers: list[int], is_full: bool, before: int | None = None) -> str:
     """Les fils et leurs messages, puis l'accusé de chacun : leurs corps entrent dans le contexte avec cette réponse.
-    Sauf `is_full`, les seuls messages nouveaux pour ce rôle."""
+    Sauf `is_full`, les seuls messages nouveaux pour ce rôle. Un message nouveau est toujours montré : son accusé part avec lui."""
     call.hold()
     rows = threads.select(call.conn, "t.id IN (SELECT thread_id FROM thread_messages WHERE id = ANY(%s))", (numbers,), "t.id")
     found = threads.whole(call.conn, threads.readable(call.conn, call.chart, rows, call.me_key, call.is_agent))
     said = []
     for one in found:
-        shown, rest = fresh(one, call.role, is_full)
+        shown, rest = page(one, call.role, PAGE // len(found), before) if is_full else fresh(one, call.role)
         said.append(words.thread(one, call.now, call.author.machine, shown, rest))
+        if outside := members.guests_of(call.conn, one["id"]):
+            said.append(f"Lue aussi par {', '.join(each.name for each in outside)}, hors du groupe : ce que tu y écris lui est montré ; ni autre tâche, ni autre groupe, ni secret, ni client.")
         last = one["messages"][-1]["id"]
         call.gesture(f"n° {one['id']}", lambda who: gestures.read(call.conn, who, one["id"], last))
     known = {number for one in found for number in (one["id"], *(each["id"] for each in one["messages"]))}
@@ -142,10 +188,29 @@ def read(call: Call, numbers: list[int], is_full: bool) -> str:
     return "\n\n".join(said)
 
 
-def fresh(one: dict, role: str, is_full: bool) -> tuple[list[dict], str]:
+def seen_by(one: dict, role: str) -> int:
+    return next((reader["upTo"] for reader in one["readers"] if words.is_role(reader["actor"], role)), None) or 0
+
+
+def page(one: dict, role: str, most: int, before: int | None) -> tuple[list[dict], str]:
+    """Les derniers messages, ou ceux d'avant `before`, jusqu'à `most` caractères ; au moins un, et tous les nouveaux."""
+    older = [each for each in one["messages"] if before is None or each["id"] < before]
+    seen, size, start = seen_by(one, role), 0, len(older)
+    while start and (start == len(older) or older[start - 1]["id"] > seen or size + len(older[start - 1]["text"] or "") <= most):
+        start -= 1
+        size += len(older[start]["text"] or "")
+    # Ceux d'une page précédente sont déjà lus, sauf un nouveau, arrivé depuis.
+    shown = older[start:] + [each for each in one["messages"] if before is not None and each["id"] >= before and each["id"] > seen]
+    if not older:
+        return shown, "Aucun message plus ancien."
+    said = f"{start} message{'s' if start > 1 else ''} plus ancien{'s' if start > 1 else ''} : action read, id {one['id']}, full true, before {older[start]['id']}."
+    return shown, said if start else ""
+
+
+def fresh(one: dict, role: str) -> tuple[list[dict], str]:
     """Les messages à montrer (le dernier, s'il n'y a rien de nouveau), et la ligne qui dit ceux qu'on tait."""
-    seen = next((reader["upTo"] for reader in one["readers"] if words.is_role(reader["actor"], role)), None)
-    if is_full or not seen:
+    seen = seen_by(one, role)
+    if not seen:
         return one["messages"], ""
     new = [each for each in one["messages"] if each["id"] > seen and not words.is_role(each["author"], role)]
     shown = new or one["messages"][-1:]

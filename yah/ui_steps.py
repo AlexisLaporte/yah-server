@@ -22,37 +22,37 @@ def item(step: dict, roles: dict[str, dict]) -> str:
             f'<span class="small muted">{esc(step["assignee"])}</span></li>')
 
 
-def section(one: dict, roles: dict[str, dict], names: list[str]) -> str:
-    """Les étapes de cette demande, et de quoi en ajouter une tant qu'elle est ouverte ; ou l'ensemble dont elle est une étape."""
+def section(one: dict, roles: dict[str, dict]) -> str:
+    """Les étapes de cette demande, ou l'ensemble dont elle est une étape."""
     if whole := one["partOf"]:
         return (f'<p class="small" style="margin: 0">Étape de <a href="/demande/{whole["id"]}"><b>{esc(whole["subject"])}</b></a>, '
                 f'chez {esc(actor(whole["assignee"]))}</p>')
-    if one["kind"] != "demande" or one["assignee"] == PERSON or not (one["steps"] or one["status"] == "ouverte"):
+    if not one["steps"]:
         return ""
-    listed = ""
-    if one["steps"]:
-        share = round(100 * progress.closed(one["steps"]) / len(one["steps"]))
-        listed = (f'<div class="head"><h2 class="label">Étapes</h2><span class="small muted">{progress.count(one["steps"])}</span></div>'
-                  f'<div class="gauge" aria-hidden="true"><i style="width: {share}%"></i></div>'
-                  f'<ul class="steps">{"".join(item(step, roles) for step in one["steps"])}</ul>')
-    return f'<section>{listed}{add_form(one, names) if one["status"] == "ouverte" else ""}</section>'
+    share = round(100 * progress.closed(one["steps"]) / len(one["steps"]))
+    return (f'<section><div class="head"><h2 class="label">Étapes</h2><span class="small muted">{progress.count(one["steps"])}</span></div>'
+            f'<div class="gauge" aria-hidden="true"><i style="width: {share}%"></i></div>'
+            f'<ul class="steps">{"".join(item(step, roles) for step in one["steps"])}</ul></section>')
 
 
 def pass_form(one: dict, names: list[str]) -> str:
     """Confier cette demande ouverte à un autre rôle, avec un mot pour lui."""
-    if one["kind"] != "demande" or one["status"] != "ouverte" or one["assignee"] == PERSON:
+    if one["kind"] != "demande" or one["status"] != "ouverte":
         return ""
     options = "".join(f'<option value="{esc(name)}">{esc(name)}</option>' for name in names if name != one["assignee"])
-    return (f'<details><summary><span class="small muted">Passer à un autre rôle ›</span></summary>'
+    return (f'<details><summary><span class="small muted">Passer à un autre agent ›</span></summary>'
             f'<form method="post" action="/demande/{one["id"]}/passer" style="display: flex; flex-direction: column; gap: 10px; margin: 0 0 12px">'
             f'<input type="hidden" name="version" value="{one["version"]}">'
             f'<label class="label" for="pass-role">Qui la porte désormais</label><select class="field" id="pass-role" name="role" required '
             f'style="min-height: 44px; font-size: 16px"><option value="">Choisir</option>{options}</select>'
-            f'<label class="label" for="pass-text">Un mot pour ce rôle, si besoin</label><textarea class="field" id="pass-text" name="text" rows="2" style="font-size: 16px"></textarea>'
+            f'<label class="label" for="pass-text">Un mot pour cet agent, si besoin</label><textarea class="field" id="pass-text" name="text" rows="2" style="font-size: 16px"></textarea>'
             f'<div class="actions"><button class="btn primary" type="submit" style="min-height: 44px">Passer</button></div></form></details>')
 
 
 def add_form(one: dict, names: list[str]) -> str:
+    """De quoi découper une demande ouverte que porte un rôle ; une étape ne se découpe pas."""
+    if one["kind"] != "demande" or one["status"] != "ouverte" or one["assignee"] == PERSON or one["partOf"]:
+        return ""
     options = "".join(f'<option value="{esc(name)}"{" selected" if name == one["assignee"] else ""}>{esc(name)}</option>' for name in names)
     return (f'<details><summary><span class="small muted">Ajouter une étape ›</span></summary>'
             f'<form method="post" action="/demande/{one["id"]}/etape" style="display: flex; flex-direction: column; gap: 10px; margin: 0 0 12px">'

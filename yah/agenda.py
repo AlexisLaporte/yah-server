@@ -39,7 +39,7 @@ def notice(due: date) -> date:
 
 def returns_on(row: dict) -> date | None:
     """Le jour où cette demande revient en tête de « maintenant » ; None si rien ne la fera revenir."""
-    if row["status"] != "ouverte" or row["starts_after"] is not None:
+    if row["status"] != "ouverte" or (row["starts_after"] is not None and row["part_of"] is not None):
         # Une étape qui en attend une autre ne revient qu'avec elle (steps.py).
         return None
     if row["reminders"]:
@@ -48,9 +48,11 @@ def returns_on(row: dict) -> date | None:
 
 
 def column(row: dict) -> str | None:
-    """Sa colonne ; None pour ce qui attend une personne extérieure. Chez la personne, sans file, elle est à faire."""
+    """Sa colonne ; None pour ce qui attend une personne extérieure. Chez la personne, sans file, elle est à faire, ou datée si elle a son jour."""
     if row["owner"] is not None:
         return None
+    if row["queue"] is None and row["reminders"]:
+        return "dated"
     if row["queue"] != "later":
         return "now"
     return "dated" if returns_on(row) else "later"

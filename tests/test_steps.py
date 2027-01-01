@@ -66,6 +66,17 @@ def test_a_whole_in_later_comes_back_when_all_is_done(laptop):
     assert views(laptop, CTO)["now"] == [one]
 
 
+def test_a_whole_that_waits_for_something_else_stays_in_later_when_all_is_done(laptop):
+    one, elsewhere = whole(laptop), start(laptop, CLIENT, SHIP)["id"]
+    last = step(laptop, one)
+    assert on(laptop, one, "", CTO, "PATCH", startsAfter=elsewhere).status_code == 200
+    done(laptop, last, CLIENT)
+    assert views(laptop, CTO)["later"] == [one] and head(laptop, one)["startsAfter"] == elsewhere
+    assert head(laptop, one)["messages"][-1]["text"] == "Toutes ses étapes sont closes : à toi de conclure."
+    done(laptop, elsewhere, CLIENT)
+    assert views(laptop, CTO)["now"] == [one] and head(laptop, one)["startsAfter"] is None
+
+
 def test_the_relay_gives_the_whole_again_when_a_step_moves(laptop):
     one = whole(laptop)
     first = step(laptop, one)
@@ -109,7 +120,7 @@ def test_an_abandoned_step_does_not_start_the_next(laptop):
     second = step(laptop, one, SHIP, startsAfter=first)
     done(laptop, first, CLIENT, "abandonnee")
     assert views(laptop, SHIP)["later"] == [second] and views(laptop, CTO)["news"] == [one, first]
-    assert f"n° {second}" in head(laptop, one)["messages"][-1]["text"]
+    assert f"n° {second}" in head(laptop, one)["messages"][-1]["text"] and head(laptop, one)["last"]["why"] == "blocked"
     refused_ = call(laptop, "POST", "/threads", CTO, kind="demande", to={"actor": SHIP}, subject="x", text="x", partOf=one, startsAfter=first)
     assert refused_.status_code == 409
     # Le porteur de l'ensemble la fait démarrer, sans être le manager direct de son porteur.
@@ -175,7 +186,9 @@ def test_only_one_level_and_no_loop(laptop):
     assert patched(one, partOf=one).status_code == 422
     assert patched(first, startsAfter=second).status_code == 422
     assert patched(first, startsAfter=first).status_code == 422
-    assert patched(other, startsAfter=first).status_code == 422
+    assert patched(first, startsAfter=one).status_code == 422
+    assert patched(other, startsAfter=first).status_code == 200
+    assert patched(first, startsAfter=other).status_code == 422
     assert patched(first, partOf=other, priority="P1").status_code == 422
     # Une question à la personne n'est pas une étape.
     assert call(laptop, "POST", "/threads", CTO, kind="demande", to={"actor": "personne"}, subject="x", text="x", partOf=one).status_code == 422
@@ -209,6 +222,7 @@ def test_a_late_step_is_said_once(laptop, at, tick):  # noqa: F811
     at(2)
     tick()
     assert views(laptop, CTO)["news"] == [one] and f"n° {first}" in head(laptop, one)["messages"][-1]["text"]
+    assert head(laptop, one)["last"]["why"] == "late"
     at(3)
     tick()
     assert len(head(laptop, one)["messages"]) == 2
@@ -260,7 +274,7 @@ def test_the_task_tool_groups_and_frees(laptop):
 def test_the_person_passes_a_demand_from_its_page(laptop, app_client):
     one = whole(laptop)
     page = get(app_client, f"/demande/{one}")
-    assert "Passer à un autre rôle" in page
+    assert "Passer à un autre agent" in page
     version = head(laptop, one)["version"]
     given = {"role": SHIP, "version": version}
     assert post(app_client, f"/demande/{one}/passer", **{**given, "role": ""}).status_code == 422
@@ -290,3 +304,39 @@ def test_the_pages_show_the_steps_and_the_person_adds_one(laptop, app_client):
     assert [(each["role"], each["tone"], each["said"]) for each in found["steps"]] == [
         (CLIENT, "done", "faite"), (SHIP, "idle", "pas commencée"), (CLIENT, "idle", "pas commencée")]
     assert json.loads(get(app_client, f"/api/roles/{quoted(SHIP)}"))["now"][0]["whole"]["id"] == one
+
+
+def test_a_task_waits_for_any_demand_or_an_answer_and_comes_back_alone(laptop, app_client):
+    asked = start(laptop, "personne", CTO, options=["Oui", "Non"])["id"]
+    elsewhere = start(laptop, CLIENT, SHIP)["id"]
+    for number, end in ((asked, lambda: on(laptop, asked, "/messages", None, choice=0, upTo=asked, headers={"Yah-Channel": "bandeau"})),
+                        (elsewhere, lambda: on(laptop, elsewhere, "/close", SHIP, status="abandonnee", result="plus utile"))):
+        mine = whole(laptop)
+        answer = said(laptop, "task", CTO, action="update", id=mine, when=f"n° {number}")
+        assert f"revient seule après n° {number}" in answer
+        assert mine in views(laptop, CTO)["later"]
+        assert end().status_code in (200, 201)
+        assert mine in views(laptop, CTO)["now"] and head(laptop, mine)["startsAfter"] is None
+        last = head(laptop, mine)["messages"][-1]["text"]
+        assert f"n° {number}" in last and "Sujet" not in last and head(laptop, mine)["last"]["why"] == "awaited"
+        assert "ce qu'elle attendait est clos" in said(laptop, "task", CTO)
+        done(laptop, mine, CTO)
+
+
+def test_what_is_already_closed_holds_nothing(laptop):
+    other = whole(laptop)
+    done(laptop, other, CTO)
+    created = said(laptop, "task", CTO, action="create", subject="Suite", when=str(other))
+    assert "en maintenant" in created
+    # Celle d'un autre rôle ne se met pas en attente sans être une étape.
+    assert call(laptop, "POST", "/threads", CTO, kind="demande", to={"actor": SHIP}, subject="x", text="x", startsAfter=whole(laptop)).status_code == 422
+
+
+def test_its_deadline_brings_it_back_even_if_it_still_waits(laptop, at, tick):  # noqa: F811
+    mine = whole(laptop, due=day(10))
+    other = start(laptop, SHIP, CTO)["id"]
+    assert on(laptop, mine, "", CTO, "PATCH", startsAfter=other).json()["returnsOn"] == day(7)
+    at(7, 9)
+    tick()
+    assert mine in views(laptop, CTO)["now"] and head(laptop, mine)["startsAfter"] is None
+

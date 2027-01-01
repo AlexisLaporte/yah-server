@@ -4,22 +4,25 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse
 from pydantic import ValidationError
 
-from .. import preferences, ui, ui_preferences
+from .. import delivery, preferences, settings, ui, ui_preferences
 from ..auth import machine_of
-from ..moves import begin
 from ..preferences import Rules
+from ..space import here
+from .account_api import write_pause, write_rules
 from .boite import back, detail, form
 from .edit import Person, person_of, respond, same_origin
-from .manage import signed
+from .shell import shell
 from .site import reader
 
 router = APIRouter()
+DONE = {"1": "Enregistré : toutes les machines suivent.", "pause": "Tes agents sont en pause.", "reprise": "Tes agents reprennent."}
 
 
 @router.get("/preferences")
-def read(_: str = Depends(machine_of)) -> preferences.Known:
-    """Les règles en vigueur, pour l'extension et le centre des sessions."""
-    return preferences.known()
+def read(_: str = Depends(machine_of)) -> dict:
+    """Les règles en vigueur, pour l'extension et le centre des sessions ; et l'adresse des pages (`site`), qui n'est pas toujours
+    celle où les machines appellent. `turnWakes` : un message ne réveille que celui dont c'est le tour. `organisation` et `organisationId` : celle qui répond."""
+    return {**preferences.known().model_dump(), "site": settings.origin(), "turnWakes": settings.has_delegates(), "organisation": here().name, "organisationId": here().id}
 
 
 @router.get("/api/preferences")
@@ -29,13 +32,15 @@ def shown(_: Person = Depends(reader)) -> Rules:
 
 def page(request: Request, person: Person, note: str = "", status: int = 200) -> HTMLResponse:
     with request.app.state.pool.connection() as conn:
-        found, history = preferences.latest(conn), preferences.history(conn)
-    return respond(ui_preferences.page(person, found.rules, found.version, history, note), status)
+        found, history, paused = preferences.latest(conn), preferences.history(conn), delivery.public(delivery.load(conn))["paused"]
+    return respond(ui_preferences.page(person, found.rules, found.version, history, paused, request.app.state.push.public_key, note), status)
 
 
 @router.get("/reglages", response_class=HTMLResponse)
 def index(request: Request, ok: str = "", person: Person = Depends(person_of)) -> HTMLResponse:
-    return page(request, person, ui.note("good", "Enregistré : toutes les machines suivent.") if ok else "")
+    if settings.has_screens_suite():
+        return respond(shell())
+    return page(request, person, ui.note("good", DONE.get(ok, DONE["1"])) if ok else "")
 
 
 def wished(fields: dict[str, str]) -> Rules:
@@ -51,13 +56,7 @@ def wished(fields: dict[str, str]) -> Rules:
 def save(request: Request, person: Person, fields: dict[str, str]) -> None:
     if not fields.get("version", "").isdigit():
         raise HTTPException(400, "formulaire incomplet")
-    rules = wished(fields)
-    with request.app.state.pool.connection() as conn:
-        with conn.transaction():
-            begin(conn)
-            preferences.write(conn, rules, signed(person), int(fields["version"]))
-        preferences.load(conn)
-    request.app.state.marks.advance("threads")
+    write_rules(request, person, wished(fields), int(fields["version"]))
 
 
 @router.post("/reglages", response_class=HTMLResponse, dependencies=[Depends(same_origin)])
@@ -69,3 +68,12 @@ async def change(request: Request, person: Person = Depends(person_of)):
         text, status = detail(error)
         return await run_in_threadpool(page, request, person, ui.note("bad", f"Rien n'est changé : {text}."), status)
     return back("/reglages?ok=1")
+
+
+@router.post("/reglages/pause", dependencies=[Depends(same_origin)])
+async def pause(request: Request, person: Person = Depends(person_of)):
+    action = (await form(request)).get("action")
+    if action not in ("on", "off"):
+        raise HTTPException(400, "action : on ou off")
+    await run_in_threadpool(write_pause, request, person, action == "on")
+    return back(f"/reglages?ok={'pause' if action == 'on' else 'reprise'}")

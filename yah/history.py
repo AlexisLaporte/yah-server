@@ -25,6 +25,8 @@ HOME = f"""CASE WHEN t.assignee_key <> '{PERSON}' THEN coalesce(assignee.group_n
 PLAIN = str.maketrans("àâäáãåçéèêëíìîïñóòôöõúùûüýÿÀÂÄÁÃÅÇÉÈÊËÍÌÎÏÑÓÒÔÖÕÚÙÛÜÝŸ/_",
                       "aaaaaaceeeeiiiinooooouuuuyyaaaaaaceeeeiiiinooooouuuuyy  ")
 MAX_WORDS = 10
+# De part et d'autre du mot trouvé.
+AROUND = 70
 # Le repère d'une page, tel que cursor_of l'écrit.
 CURSOR = r"^\d{1,17}-\d{1,18}$"
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
@@ -47,6 +49,8 @@ class Wanted:
     status: str | None = None
     since: int | None = None
     until: int | None = None
+    # Les demandes seules, sans les infos.
+    is_task: bool = False
 
 
 TAKES_PART = "EXISTS (SELECT 1 FROM thread_reads r WHERE r.thread_id = t.id AND r.actor_key = ANY(%s))"
@@ -60,6 +64,30 @@ HAS_NUMBER = "(t.id::text LIKE %s OR t.id IN (SELECT thread_id FROM thread_messa
 
 def words_of(q: str) -> list[str]:
     return plain(q).split()[:MAX_WORDS]
+
+
+def has_all(words: list[str], *said: str | None) -> bool:
+    hay = plain(" ".join(filter(None, said)))
+    return all(word in hay for word in words)
+
+
+def excerpt(body: str, words: list[str]) -> str | None:
+    """`plain` remplace chaque lettre par une seule, sauf de rares majuscules : le texte peut glisser d'un caractère, jamais manquer."""
+    line = " ".join(body.split())
+    at = min((where for word in words if (where := plain(line).find(word)) >= 0), default=None)
+    if at is None:
+        return None
+    start, end = max(0, at - AROUND), at + AROUND
+    return ("…" if start else "") + line[start:end].strip() + ("…" if end < len(line) else "")
+
+
+def passages(conn, numbers: list[int], q: str) -> dict[int, str]:
+    """Par fil, le passage de son dernier message où se trouve un de ces mots."""
+    words = words_of(q)
+    if not words or not numbers:
+        return {}
+    rows = conn.execute("SELECT thread_id, text FROM thread_messages WHERE thread_id = ANY(%s) AND text IS NOT NULL ORDER BY id", (numbers,)).fetchall()
+    return {row["thread_id"]: found for row in rows if (found := excerpt(row["text"], words))}
 
 
 def matching(conn, q: str) -> tuple[str, list]:
@@ -98,6 +126,8 @@ def conditions(conn, wanted: Wanted) -> tuple[str, list]:
         if value is not None:
             parts.append(part)
             params.append(value)
+    if wanted.is_task:
+        parts.append("t.kind = 'demande'")
     if wanted.q.strip():
         part, given = matching(conn, wanted.q)
         parts.append(part)
@@ -132,6 +162,12 @@ def tally(conn, wanted: Wanted) -> dict[tuple[str, str | None], int]:
     return {(row["family"], row["home"]): row["n"] for row in conn.execute(
         f"SELECT {FAMILY} AS family, {HOME} AS home, count(*) AS n FROM threads t {threads.NAMES} WHERE {where} GROUP BY 1, 2",
         params).fetchall()}
+
+
+def homes(conn, rows: list[dict]) -> dict[int, str | None]:
+    """Par fil, son projet."""
+    return {row["id"]: row["home"] for row in conn.execute(
+        f"SELECT t.id, {HOME} AS home FROM threads t {threads.NAMES} WHERE t.id = ANY(%s)", ([row["id"] for row in rows],)).fetchall()}
 
 
 def said(conn, rows: list[dict]) -> dict[int, str | None]:

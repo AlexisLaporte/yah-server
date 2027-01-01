@@ -15,13 +15,14 @@ Status = Literal["active", "archived"]
 
 
 class Put(BaseModel):
-    """L'état voulu, en entier : seuls peuvent manquer `after` (la place ne change pas) et `name` (le nom non plus)."""
+    """L'état voulu, en entier : seuls peuvent manquer `after` (la place ne change pas), `name` et `helps` (eux non plus)."""
     model_config = ConfigDict(extra="forbid")
     group: str | None
     manager: str | None
     status: Status
     after: str | None = None
     name: str | None = None
+    helps: str | None = None
 
 
 @router.get("/actors")
@@ -50,7 +51,7 @@ def put(name: str, payload: Put, request: Request, response: Response, author: A
         if_match: str | None = Header(default=None), if_none_match: str | None = Header(default=None)) -> dict:
     expected = expected_version(if_match, if_none_match)
     wish = actors.Wish(payload.group, payload.manager, payload.status, payload.after, "after" in payload.model_fields_set,
-                       payload.name)
+                       payload.name, payload.helps if "helps" in payload.model_fields_set else actors.KEEP)
     with request.app.state.pool.connection() as conn, conn.transaction():
         row = actors.write(conn, name, wish, author, expected)
         if row["status"] == "archived":

@@ -2,13 +2,19 @@
 from conftest import ORIGIN, assertion
 from test_sessions import publish, session
 from test_threads import call, on, start, crew, unread, views  # noqa: F401 (fixture)
+from yah import ui_boite
 
 
 def as_person(origin=ORIGIN):
     return {"Cf-Access-Jwt-Assertion": assertion(email="camille@exemple.fr", sub="u-1"), "Origin": origin}
 
 
-def show(client, path="/boite"):
+def awaiting(client) -> dict:
+    """Ce que « Pour moi » montre, en plus de ses tâches."""
+    return client.get("/api/todos", headers=as_person()).json()["awaiting"]
+
+
+def show(client, path):
     return client.get(path, headers=as_person())
 
 
@@ -25,16 +31,19 @@ def test_the_person_answers_from_the_page_and_her_answer_is_signed(app_client, c
     asked = start(laptop, "personne", subject="Mettre <b>en ligne</b> ?", text="La 0.80 est prête.", options=["Oui", "Non"],
                   blocking=True)["id"]
     told = start(laptop, "personne", role="yah client", kind="info", subject="Livré")["id"]
-    index = show(app_client).text
-    assert "1 demande et 1 nouvelle" in index and "Bloqué" in index and "&lt;b&gt;en ligne" in index and "<b>en ligne" not in index
-    assert index.index(f"/boite/{asked}") < index.index(f"/boite/{told}") and '<span class="count">2</span>' in index
+    waits = awaiting(app_client)
+    assert [(one["id"], one["blocking"]) for one in waits["asked"]] == [(asked, True)] and [one["id"] for one in waits["toRead"]] == [told]
+    # L'ancienne liste mène à « Pour moi ».
+    moved = app_client.get("/boite", headers=as_person(), follow_redirects=False)
+    assert (moved.status_code, moved.headers["location"]) == (303, "/a-faire")
     page = show(app_client, f"/boite/{asked}").text
+    assert "&lt;b&gt;en ligne" in page and "<b>en ligne" not in page and '<span class="count">1</span>' in page
     assert "La 0.80 est prête." in page and "Oui</button>" in page and "attend ta réponse" in page
     # Une précision demandée ne vaut pas réponse.
     assert send(app_client, f"/boite/{asked}/message", upTo=asked, text="Quels risques ?").status_code == 303
     assert views(vps, "yah cto")["news"] == [asked] and views(vps, "personne")["news"] == [asked, told]
     assert "Quels risques ?" in show(app_client, f"/boite/{asked}").text
-    assert send(app_client, f"/boite/{asked}/reponse", upTo=asked, choice="0").headers["location"] == "/boite?ok=reponse"
+    assert send(app_client, f"/boite/{asked}/reponse", upTo=asked, choice="0").headers["location"] == f"/a-faire?ok=reponse&n={asked}"
     said = last(vps, asked)
     assert (said["kind"], said["author"], said["channel"], said["text"], said["choice"]) == ("faite", "personne", "page", "Oui", 0)
     # L'identité Access de la page ne regarde pas les sessions.
@@ -74,7 +83,7 @@ def test_a_free_answer_closes_and_a_question_is_closed_without_answer(app_client
     assert (last(laptop, free)["kind"], last(laptop, free)["text"]) == ("faite", "Oui, demain\nmatin")
     send(app_client, f"/boite/{dropped}/close", upTo=dropped)
     assert (last(laptop, dropped)["kind"], last(laptop, dropped)["channel"]) == ("abandonnee", "page")
-    assert "Rien ne t'attend" in show(app_client).text
+    assert awaiting(app_client)["asked"] == [] == awaiting(app_client)["toRead"]
 
 
 def test_news_leave_the_box_once_read(app_client, crew):
@@ -87,7 +96,7 @@ def test_news_leave_the_box_once_read(app_client, crew):
     # Tout lire s'arrête à ce que la page montrait, et ne touche pas aux demandes.
     seen = asked
     call(laptop, "POST", f"/threads/{second}/messages", text="arrivé après")
-    send(app_client, "/boite/lu", upTo=seen)
+    assert app_client.post("/api/news/read", json={"upTo": seen}, headers=as_person()).status_code == 200
     found = call(laptop, "GET", f"/threads?ids={second},{asked}").json()["threads"]
     assert [unread(one)["personne"] for one in found] == [1, 1]
     # Elle répond à une nouvelle : son auteur la lit.
@@ -98,7 +107,7 @@ def test_news_leave_the_box_once_read(app_client, crew):
 def test_what_she_typed_shows_no_answer_to_give(app_client, crew):
     vps = crew["serveur"]
     typed = start(vps, "yah cto", headers={"Yah-Channel": "invite"}, text="Regarde ça")["id"]
-    assert "Rien ne t'attend" in show(app_client).text
+    assert awaiting(app_client)["asked"] == [] == awaiting(app_client)["toRead"]
     page = show(app_client, f"/boite/{typed}").text
     assert "Regarde ça" in page and "Envoyer la réponse" not in page and "Fermer sans répondre" not in page
     # Son porteur seul la clôt, ou elle, qui la retire.
@@ -155,11 +164,11 @@ def test_only_she_from_yah_acts_here(app_client, crew):
 def test_the_pause_is_hers(app_client, crew):
     laptop = crew["portable"]
     assert laptop.call("GET", "/delivery").json() == {"version": 1, "paused": None}
-    assert send(app_client, "/boite/pause", action="on").status_code == 303
+    assert send(app_client, "/reglages/pause", action="on").status_code == 303
     assert laptop.call("GET", "/delivery").json()["paused"]["by"] == "Camille (page)"
-    assert "Reprendre la remise" in show(app_client).text
-    assert laptop.call("POST", "/boite/pause").status_code in (401, 403)
-    send(app_client, "/boite/pause", action="off")
+    assert "En pause" in show(app_client, "/reglages").text and awaiting(app_client)["isPaused"] is True
+    assert laptop.call("POST", "/reglages/pause").status_code in (401, 403)
+    send(app_client, "/reglages/pause", action="off")
     assert laptop.call("GET", "/delivery").json()["paused"] is None
 
 
@@ -173,8 +182,7 @@ def test_a_question_taken_back_leaves_her_box_unless_she_wrote_in_it(app_client,
         assert on(laptop, asked, "/close", version=version, status="abandonnee", result="Sans objet.").status_code == 200
     # Celle où elle a posé une question lui dit pourquoi elle est retirée ; l'autre disparaît.
     assert views(laptop, "personne")["news"] == [spoken]
-    index = show(app_client).text
-    assert "Effacer ?" in index and "Publier ?" not in index
+    assert [one["subject"] for one in awaiting(app_client)["toRead"]] == ["Effacer ?"]
     # Rouverte, elle l'attend de nouveau.
     assert on(laptop, silent, "/reopen", text="Finalement si : je publie ?").status_code == 200
     assert views(laptop, "personne")["news"] == [silent, spoken]
@@ -212,27 +220,14 @@ def test_she_marks_what_she_cares_for(app_client, crew):
     assert star("1").status_code == 409
 
 
-def test_she_writes_to_a_role_from_its_page(app_client, crew):
-    vps = crew["serveur"]
-    mine, other = start(vps, "yah client", role="yah client", text=None, subject="Sa tâche")["id"], start(vps, "yah cto", role="yah cto", text=None)["id"]
+def test_the_card_of_a_role_leads_to_its_other_pages(app_client, crew):
     page = show(app_client, "/role/yah%20client").text
-    assert "Écrire à yah client" in page and f'<option value="{mine}"' in page and f'href="/demande/{mine}"' in page
-    assert f'<option value="{other}"' not in page
-    path = "/role/yah%20client/message"
-    # Sur une de ses tâches : dans l'échange de cette tâche.
-    done = send(app_client, path, about=mine, text="Par le mobile d'abord")
-    assert (done.status_code, done.headers["location"]) == (303, f"/demande/{mine}?ok=message")
-    assert (last(vps, mine)["author"], last(vps, mine)["text"]) == ("personne", "Par le mobile d'abord")
-    # Sans tâche : une nouvelle, dont le sujet est la première ligne.
-    done = send(app_client, path, about="", text=f"Prépare {'la suite ' * 20}\r\nDétail")
-    number = int(done.headers["location"].split("/")[2].split("?")[0])
-    made = call(vps, "GET", f"/threads/{number}").json()
-    assert (made["author"], made["assignee"], made["kind"], made["channel"]) == ("personne", "yah client", "demande", "page")
-    assert made["subject"].startswith("Prépare la suite") and made["subject"].endswith(" la…") and len(made["subject"]) <= 120
-    assert made["messages"][0]["text"].endswith("\nDétail") and number in [one for place in ("news", "now") for one in views(vps, "yah client")[place]]
-    # Refusé, le texte reste ; une tâche d'un autre rôle ne se vise pas d'ici.
-    late = send(app_client, path, about=other, text="Mon <b>texte</b>")
-    assert late.status_code == 422 and "ne porte plus cette tâche" in late.text and "Mon &lt;b&gt;texte" in late.text
-    assert send(app_client, path, about="", text="  ").status_code == 422 and send(app_client, path, about="x", text="a").status_code == 400
-    assert app_client.post(path, data={"text": "a"}, headers=as_person("https://ailleurs.fr")).status_code == 403
-    assert "Ses tâches, et lui écrire" in show(app_client, "/edit/harness/role?name=yah%20client").text
+    assert 'href="/conversation/yah%20client">Conversation' in page and 'href="/equipe/yah%20client">Tâches' in page and 'aria-current="page">Fiche' in page
+    edit = show(app_client, "/edit/harness/role?name=yah%20client").text
+    assert "Ses tâches, et lui écrire" in edit and 'href="/equipe/yah%20client"' in edit
+
+
+def test_only_the_addresses_of_yah_open_from_a_text(monkeypatch):
+    monkeypatch.setenv("YAH_ORIGIN", "https://yah.test")
+    said = ui_boite.with_own_links('Vois https://yah.test/projet/a?voir=b&c=d. Pas https://yah.test.ailleurs.fr/x ni https://ailleurs.fr/https "><script>')
+    assert said.count("<a ") == 1 and 'href="https://yah.test/projet/a?voir=b&amp;c=d"' in said and "<script>" not in said

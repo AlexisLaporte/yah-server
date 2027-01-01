@@ -9,7 +9,7 @@ from conftest import KEY, ORIGIN, TestKeys
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import HTTPException
 from yah.commons import signin
-from yah.oidc import STRONG, Oidc, challenge
+from yah.oidc import STRONG, Keys, Oidc, challenge
 
 ISSUER = "https://auth.exemple.test/oidc"
 
@@ -50,7 +50,7 @@ def come_back(conn, oidc, service, code="code"):
     service.nonce = urllib.parse.parse_qs(urllib.parse.urlsplit(link).query)["nonce"][0]
     kept = signin.take(conn, state, state)
     proven = oidc.prove(code, kept["nonce"], kept["verifier"])
-    return signin.open_sitting(conn, proven.issuer, proven.sub, proven.at)
+    return signin.open_sitting(conn, proven.issuer, proven.sub, proven.at, kept["started"])
 
 
 def refused(status, gesture, *given):
@@ -67,6 +67,7 @@ def test_an_invited_person_enters_and_leaves(commons_db, oidc, service, camille)
     signin.leave(commons_db, token)
     assert signin.sitting(commons_db, token) is None and signin.sitting(commons_db, "autre") is None
     first, second = (come_back(commons_db, oidc, service) for _ in range(2))
+    assert {row["days"] for row in commons_db.execute("SELECT round(extract(epoch FROM expires_at - now()) / 86400)::int AS days FROM sittings").fetchall()} == {30}
     signin.leave_everywhere(commons_db, camille)
     assert signin.sitting(commons_db, first) is signin.sitting(commons_db, second) is None
 
@@ -128,12 +129,42 @@ def test_a_second_factor_is_required(commons_db, oidc, service, camille):
 
 def test_proving_again_keeps_the_same_account(commons_db, camille):
     now = int(time.time())
-    assert signin.open_sitting(commons_db, ISSUER, "camille-1", now, camille)
-    refused(403, signin.open_sitting, commons_db, ISSUER, "camille-1", now, camille + 1)
+    assert signin.open_sitting(commons_db, ISSUER, "camille-1", now, now, camille)
+    refused(403, signin.open_sitting, commons_db, ISSUER, "camille-1", now, now, camille + 1)
 
 
-def test_an_old_proof_is_not_fresh(commons_db, oidc, service, camille):
+def test_an_old_proof_opens_nothing(commons_db, oidc, service, camille):
     # Trop vieille, ou sans date : le service a pu rendre une connexion déjà ouverte.
-    for at in (int(time.time()) - signin.FRESH_S - 60, None):
+    for at in (int(time.time()) - 60, None):
         service.changed = {"auth_time": at}
-        assert signin.sitting(commons_db, come_back(commons_db, oidc, service)).is_fresh is False
+        refused(401, come_back, commons_db, oidc, service)
+
+
+def test_a_sitting_is_not_fresh_for_long(commons_db, camille):
+    then = int(time.time()) - signin.FRESH_S - 1
+    token = signin.open_sitting(commons_db, ISSUER, "camille-1", then, then)
+    assert signin.sitting(commons_db, token).is_fresh is False
+
+
+def test_keys_are_read_once_and_a_silent_service_blocks_nobody():
+    now, seen, answer = [1000.0], [], {"keys": [{**jwt.algorithms.RSAAlgorithm.to_jwk(KEY.public_key(), as_dict=True), "kid": "k1", "alg": "RS256", "use": "sig"}]}
+
+    def read(url, timeout):
+        seen.append(url)
+        if answer is None:
+            raise urllib.error.URLError("muet")
+        return answer
+    keys = Keys("https://auth.exemple.test/oidc/jwks", read, lambda: now[0])
+
+    def ask(kid, algorithm="RS256", key=KEY):
+        try:
+            return keys.get_signing_key_from_jwt(jwt.encode({"sub": "x"}, key, algorithm=algorithm, headers={"kid": kid})) and True
+        except (OSError, jwt.PyJWTError):
+            return False
+    assert not ask("k1", "HS256", "k" * 40) and seen == []
+    assert ask("k1") and not any(ask("inventee") for _ in range(10)) and len(seen) == 1
+    now[0] += 31
+    assert not ask("inventee") and len(seen) == 2 and ask("k1")
+    answer = None
+    now[0] += 700
+    assert not any(ask("k1") for _ in range(10)) and len(seen) == 3

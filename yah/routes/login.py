@@ -11,7 +11,7 @@ from ..ui_login import login_page
 from .edit import HEADERS, respond, same_origin
 
 router = APIRouter()
-HOME = "/equipe"
+HOME = "/a-faire"
 
 
 def by_password(request: Request) -> ByPassword:

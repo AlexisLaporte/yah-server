@@ -9,15 +9,15 @@ Les écritures passent une par une (verrou `threads`) : les repères `seq` sont 
 ordre, et une relève depuis `since` ne saute aucun fil.
 """
 import datetime
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from fastapi import HTTPException
 from psycopg.types.json import Jsonb
 
-from . import actors, agenda, preferences, steps
+from . import actors, agenda, humans, preferences, settings, steps, turns
 from .auth import Author
 from .documents import check_version
-from .moves import Speaker, arrival, begin, is_pressing, join, place, say, touch
+from .moves import CREW, Speaker, arrival, begin, is_pressing, join, place, say, touch, tell_awaited
 from .rules import PERSON, check_text
 from .threads import acts_for, missing, one, participants, readable
 
@@ -42,7 +42,7 @@ def role_of(conn, author: Author) -> str:
         raise HTTPException(409, {"code": "role_required", "message":
                                   "une session sans rôle n'a pas de fils : prends-en un d'abord, par /role <nom>"})
     row = actors.named(conn, author.role)
-    if row is None or row["status"] != "active":
+    if row is None or row["kind"] != "role" or row["status"] != "active":
         raise HTTPException(409, {"code": "role_unknown", "message":
                                   f"« {author.role} » n'est pas un rôle actif de yah : prends-en un autre, par /role <nom>, "
                                   "ou crée-le"})
@@ -75,6 +75,12 @@ class Opening:
     starts_after: int | None = None
     # En « plus tard » : ce qu'elle attend.
     waiting_for: str | None = None
+    # Écrite par un humain d'un groupe : ce groupe (humans.py).
+    human_group: str | None = None
+    # Écrite à un rôle par un programme à lui : sa session ne l'a pas lue.
+    is_programme: bool = False
+    # À deux dès l'ouverture : la clé de l'humain qui la porte avec son porteur, un agent (humans.hand, seul à la poser).
+    partner: str | None = None
 
 
 def active(conn, name: str) -> str:
@@ -92,12 +98,14 @@ def addressees(conn, who: Speaker, wish: Opening) -> tuple[list[str], str | None
         target = active(conn, wish.actor)
         if target == who.key and wish.kind == "info":
             raise HTTPException(422, "une info à soi-même : ouvre plutôt une demande, elle entre dans tes files")
+        if wish.kind == "info" and is_human(conn, target):
+            raise HTTPException(422, "un humain d'un groupe reçoit des demandes, pas des infos")
         return [target], target if wish.kind == "demande" else None
     chart = actors.chart(conn)
     if wish.to_all:
         if wish.kind == "demande":
             raise HTTPException(422, "à tout le monde : une info seulement ; une demande a un porteur")
-        found = [row["name_key"] for row in conn.execute("SELECT name_key FROM actors WHERE status = 'active'").fetchall()]
+        found = [row["name_key"] for row in conn.execute("SELECT name_key FROM actors WHERE status = 'active' AND kind <> 'human'").fetchall()]
     else:
         if not conn.execute("SELECT 1 FROM projects WHERE name = %s AND status = 'active'", (wish.group,)).fetchone():
             raise HTTPException(404, f"groupe inconnu ou archivé : « {wish.group} »")
@@ -113,6 +121,17 @@ def addressees(conn, who: Speaker, wish: Opening) -> tuple[list[str], str | None
     if not found:
         raise HTTPException(422, "personne à qui l'envoyer")
     return found, None
+
+
+def is_human(conn, actor_key: str) -> bool:
+    return conn.execute("SELECT 1 FROM actors WHERE name_key = %s AND kind = 'human'", (actor_key,)).fetchone() is not None
+
+
+def human_group(conn, who: Speaker, actor_key: str | None) -> str | None:
+    """Le groupe où une demande est confiée à un humain ; None si son porteur n'en est pas un."""
+    if actor_key is None or not is_human(conn, actor_key):
+        return None
+    return humans.group_for(conn, actors.chart(conn), who, actors.get(conn, actor_key))
 
 
 def open_thread(conn, who: Speaker, wish: Opening) -> dict:
@@ -132,6 +151,12 @@ def open_thread(conn, who: Speaker, wish: Opening) -> dict:
                             wish.queue)
     if wish.is_placed and wish.queue is None:
         raise HTTPException(422, "after va avec queue")
+    if wish.is_programme and not (is_mine and who.channel == "session" and wish.queue is None and wish.text is not None and wish.about):
+        raise HTTPException(422, "isProgramme : une demande à son propre rôle, avec un texte et about, sans queue")
+    if wish.is_programme:
+        if not settings.has_programmes():
+            raise HTTPException(403, {"code": "programme_off", "message": "aucun programme n'ouvre de demande : la personne ne veut rien d'automatique"})
+        check_programme(conn, who, wish.about)
     if wish.text is None and not is_mine:
         raise HTTPException(422, "text : obligatoire, sauf pour une demande à soi")
     if wish.text is not None:
@@ -142,7 +167,9 @@ def open_thread(conn, who: Speaker, wish: Opening) -> dict:
         whole = steps.whole_for(conn, actors.chart(conn), who, wish.part_of)
         first = steps.awaited(conn, whole, wish.starts_after)
     elif wish.starts_after is not None:
-        raise HTTPException(422, "startsAfter va avec partOf")
+        if not is_mine:
+            raise HTTPException(422, "startsAfter : sans partOf, seulement pour une demande à soi")
+        first = steps.awaited(conn, None, wish.starts_after)
     if first is not None and wish.owner is not None:
         raise HTTPException(422, "startsAfter : la demande attend déjà une personne extérieure")
     number = conn.execute("SELECT nextval('yah_seq') AS id").fetchone()["id"]
@@ -150,27 +177,40 @@ def open_thread(conn, who: Speaker, wish: Opening) -> dict:
         queue, rank = None, None
     elif first is not None:
         queue, rank = "later", place(conn, assignee, "later", number, None, True)
+    elif assignee == PERSON:
+        # La personne n'a pas de files, même pour ce qu'elle se donne à elle-même.
+        queue, rank = None, None
     elif is_mine:
-        queue = wish.queue or "now"
+        # Ce qu'elle devait attendre est déjà clos : rien ne la retient.
+        queue = "now" if wish.starts_after is not None else wish.queue or "now"
         rank = place(conn, assignee, queue, number, wish.after, not wish.is_placed)
     else:
         queue, rank = arrival(conn, assignee, number, is_pressing({"priority": wish.priority, "blocking": wish.blocking}))
     dest = "actor" if wish.actor is not None else "all" if wish.to_all else "group"
     check_about(conn, who.key, assignee, wish.about)
+    group = wish.human_group or human_group(conn, who, assignee)
     conn.execute(
         """INSERT INTO threads (id, kind, author_key, channel, dest_kind, dest_key, dest_group, assignee_key, subject,
                                 status, queue, rank, priority, blocking, due, reminders, ref, owner, options, about, part_of,
-                                starts_after, waiting_for)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                                starts_after, waiting_for, human_group)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
         (number, wish.kind, who.key, who.channel, dest, receivers[0] if dest == "actor" else None, wish.group, assignee,
          wish.subject, "ouverte" if assignee else None, queue, rank, wish.priority, wish.blocking, wish.due, reminders, wish.ref,
          wish.owner, None if wish.options is None else Jsonb(wish.options), wish.about,
-         whole and whole["id"], first, wish.waiting_for))
-    say(conn, number, who, "message", wish.text, number=number)
+         whole and whole["id"], first, wish.waiting_for, group))
+    if first is not None:
+        tell_awaited(conn, number)
+    # Un programme n'est pas le rôle : signé de lui, ce message serait déjà lu.
+    say(conn, number, replace(who, key=None) if wish.is_programme else who, "message", wish.text,
+        detail={"programme": True} if wish.is_programme else wish.partner and {"opens": wish.partner}, number=number)
+    if wish.partner is not None:
+        # À part : le service a le droit de changer cette colonne, pas de l'écrire à l'insertion (grants.py).
+        conn.execute("UPDATE threads SET partner_key = %s WHERE id = %s", (wish.partner, number))
+        join(conn, number, wish.partner, number)
     for actor_key in receivers:
         # Ce que la personne vient de taper est déjà sous les yeux de la session. Une étape qui attend n'est pas encore
         # à lire : elle le sera en démarrant.
-        join(conn, number, actor_key, number if is_mine or first is not None else 0)
+        join(conn, number, actor_key, number if (is_mine and not wish.is_programme) or first is not None else 0)
     if whole is not None:
         steps.follow(conn, whole, number)
         touch(conn, whole["id"])
@@ -180,9 +220,11 @@ def open_thread(conn, who: Speaker, wish: Opening) -> dict:
 def check_dates(row: dict, due: datetime.date | None, reminders: list[datetime.date] | None, queue: str | None) -> list[datetime.date]:
     """Les rappels de la demande `row` une fois ces dates posées (`reminders` : None s'ils ne changent pas ; `queue` :
     la file où on la range, s'il y en a une), triés et sans doublon."""
+    if row["assignee_key"] == PERSON:
+        if reminders:
+            raise HTTPException(422, "reminders : pas sur une demande que porte la personne ; elle seule la range jusqu'à un jour, ou l'agent qui lui donne le tour")
+        return []
     kept = row["reminders"] if reminders is None else sorted(set(reminders))
-    if kept and row["assignee_key"] == PERSON:
-        raise HTTPException(422, "reminders : pas sur une demande que porte la personne, elle est déjà dans sa boîte")
     first = agenda.first_day()
     if late := [one for one in kept if one not in row["reminders"] and one < first]:
         raise HTTPException(422, f"reminders : le {said(late[0])} est passé, ou son heure ({preferences.current().morning} h) ; le premier jour possible est le {said(first)}")
@@ -209,21 +251,41 @@ def check_about(conn, author_key: str | None, assignee: str | None, about: str |
                                   "message": f"une demande ouverte porte déjà sur « {about} »"})
 
 
+# Chaque demande d'un programme rouvre une session, et la session relit alors tout son contexte.
+REST_H, WAKES_A_DAY = 6, 6
+
+
+def check_programme(conn, who: Speaker, about: str) -> None:
+    """Ce que les programmes d'un rôle peuvent lui ouvrir : une demande par sujet à la fois, puis plus rien sur ce sujet pendant six heures ; et six par jour en tout."""
+    check_about(conn, who.key, who.key, about)
+    found = conn.execute(
+        f"""SELECT count(*) FILTER (WHERE t.created_at > now() - interval '1 day') AS today,
+                   bool_or(t.about = %s AND t.closed_at > now() - interval '{REST_H} hours') AS is_resting
+            FROM threads t JOIN thread_messages m ON m.id = t.id
+            WHERE t.assignee_key = %s AND t.created_at > now() - interval '60 days' AND m.detail ? 'programme'""", (about, who.key)).fetchone()
+    if found["is_resting"]:
+        raise HTTPException(429, {"code": "programme_rest", "message": f"une demande sur « {about} » a été close il y a moins de {REST_H} heures"})
+    if found["today"] >= WAKES_A_DAY:
+        raise HTTPException(429, {"code": "programme_day", "message": f"{WAKES_A_DAY} demandes de programmes en 24 heures pour ce rôle : le plafond est atteint"})
+
+
 # ---------- Écrire, ranger, clore ----------
 
 def target(conn, number: int, who: Speaker) -> dict:
-    """Le fil sur lequel porte un geste. Le bandeau ne vaut la personne que sur la machine de la session qui
-    lui parle, celle qui a ouvert le fil ; et si une autre machine lui a passé la demande, la page seule."""
+    """Le fil sur lequel porte un geste. Le bandeau ne vaut la personne que sur la machine de la session qui lui parle : la dernière qui
+    lui a donné la demande, ou à défaut celle qui l'a ouverte ; ailleurs, la page seule. Ce qu'un humain a passé par la page ne
+    compte pas : aucune machine n'y a parlé."""
     row = one(conn, number)
     if who.channel == "invite":
         raise HTTPException(422, "Yah-Channel « invite » n'ouvre qu'une demande : POST /threads")
     if who.channel == "bandeau":
-        asking = conn.execute(
-            """SELECT machine FROM thread_messages WHERE thread_id = %s AND (id = thread_id OR (kind = 'passee' AND %s))""",
-            (row["id"], row["assignee_key"] == PERSON)).fetchall()
-        if any(one_["machine"] != who.machine for one_ in asking):
-            raise HTTPException(403, "bandeau : seulement depuis la machine où la demande est née, et si aucune autre ne l'a "
-                                     "passée ; ailleurs, la page /boite")
+        speaking = conn.execute(
+            """SELECT machine FROM thread_messages
+               WHERE thread_id = %s AND (id = thread_id OR (kind = 'passee' AND detail->>'to' = %s AND %s AND channel IS DISTINCT FROM 'page' AND author_key IS DISTINCT FROM %s))
+               ORDER BY id DESC LIMIT 1""", (row["id"], PERSON, PERSON in (row["assignee_key"], row["partner_key"]), PERSON)).fetchone()
+        if speaking["machine"] != who.machine:
+            raise HTTPException(403, "bandeau : seulement depuis la machine de la session qui a donné la demande à la personne ; "
+                                     "ailleurs, la page /boite")
     return row
 
 
@@ -255,8 +317,11 @@ def check_carrier(chart: actors.Chart, row: dict, who: Speaker, gesture: str) ->
                              f"{gesture} cette demande")
 
 
-def write(conn, who: Speaker, number: int, text: str | None, choice: int | None, up_to: int | None = None) -> dict:
+def write(conn, who: Speaker, number: int, text: str | None, choice: int | None, up_to: int | None = None, to: list[str] | None = None) -> dict:
+    """`to` : à qui il s'adresse, parmi ceux qui suivent la demande ; lui seul l'a à lire. Rien n'est caché aux autres."""
     row = target(conn, number, who)
+    if to and choice is not None:
+        raise HTTPException(422, "to : un message seulement ; une réponse va à qui a posé la question")
     if choice is not None:
         return answer(conn, who, row, text, choice, up_to)
     if text is None:
@@ -272,9 +337,21 @@ def write(conn, who: Speaker, number: int, text: str | None, choice: int | None,
         raise HTTPException(403, f"le fil {row['id']} n'est ni à toi ni à un rôle sous toi")
     if row["dest_kind"] in ("group", "all") and row["kind"] == "info" and not acts_for(chart, who.key, row["author_key"]):
         raise HTTPException(409, "cette info est partie à plusieurs : réponds à son auteur par un nouveau fil")
-    say(conn, row["id"], who, "message", text)
+    say(conn, row["id"], who, "message", text, detail={"for": addressed(conn, who, to, members)} if to else None)
     touch(conn, row["id"])
     return one(conn, row["id"])
+
+
+def addressed(conn, who: Speaker, to: list[str], members: set[str]) -> list[str]:
+    """Adresser un message ne fait entrer personne dans la demande."""
+    if not settings.has_delegates():
+        raise HTTPException(422, "to : pas encore ouvert dans ce yah")
+    keys = sorted({active(conn, name) for name in to})
+    if who.key in keys:
+        raise HTTPException(422, "to : à un autre que toi")
+    if strangers := [name for name in to if active(conn, name) not in members]:
+        raise HTTPException(422, f"to : {', '.join(f'« {name} »' for name in strangers)} ne suit pas cette demande ; passe-la-lui, ou ouvre-lui une étape")
+    return keys
 
 
 def answer(conn, who: Speaker, row: dict, text: str | None, choice: int, up_to: int | None) -> dict:
@@ -286,19 +363,24 @@ def answer(conn, who: Speaker, row: dict, text: str | None, choice: int, up_to: 
     return finish(conn, who, row, "faite", text or row["options"][choice], choice)
 
 
-def close(conn, who: Speaker, number: int, status: str, result: str, expected: int, up_to: int | None = None) -> dict:
+def close(conn, who: Speaker, number: int, status: str, result: str, expected: int, up_to: int | None = None,
+          is_final: bool = False) -> dict:
+    """`is_final` : la personne dit que c'est fini ; sans cela, sa réponse à une demande à deux rend le tour à l'agent."""
     row = target(conn, number, who)
     check_open(row)
     check_shown(conn, who, row, up_to)
     check_version(expected, row["version"])
-    return finish(conn, who, row, status, result)
+    return finish(conn, who, row, status, result, is_final=is_final)
 
 
-def finish(conn, who: Speaker, row: dict, status: str, result: str, choice: int | None = None) -> dict:
+def finish(conn, who: Speaker, row: dict, status: str, result: str, choice: int | None = None, is_final: bool = False) -> dict:
     check_text(result, "résultat")
+    if who.is_person and row["partner_key"] is not None and row["assignee_key"] == PERSON and status == "faite" and not is_final:
+        return turns.give_back(conn, who, row, result)
     chart = actors.chart(conn)
     is_withdrawn = status == "abandonnee" and acts_for(chart, who.key, row["author_key"])
-    if not is_withdrawn:
+    turns.check_closer(conn, who, row, is_withdrawn)
+    if not is_withdrawn and row["partner_key"] is None:
         check_carrier(chart, row, who, "clore")
     steps.check_closed(conn, row)
     number = say(conn, row["id"], who, status, result, choice)
@@ -317,20 +399,22 @@ def shut(conn, who: Speaker, row: dict, status: str) -> None:
 def signer(conn, author: Author) -> Speaker:
     """Qui archive un rôle depuis un poste : son rôle s'il en a un d'actif, sinon personne en particulier."""
     row = None if author.role is None else actors.named(conn, author.role)
-    return Speaker(row["name_key"] if row and row["status"] == "active" else None, "session", author.machine, author.session)
+    return Speaker(row["name_key"] if row and row["kind"] == "role" and row["status"] == "active" else None, "session", author.machine, author.session)
 
 
-def give_back(conn, who: Speaker, role_keys: list[str], reason: str) -> None:
+def give_back(conn, who: Speaker, role_keys: list[str], reason: str, group: str | None = None) -> None:
     """Les demandes ouvertes des rôles qu'on archive reviennent à leurs auteurs, abandonnées ; les étapes qu'elles avaient
-    chez d'autres deviennent des demandes à part."""
+    chez d'autres deviennent des demandes à part. `group` : seulement celles confiées là, pour un humain."""
     begin(conn)
-    rows = conn.execute("SELECT id FROM threads WHERE status = 'ouverte' AND assignee_key = ANY(%s) ORDER BY id",
-                        (role_keys,)).fetchall()
+    rows = conn.execute("""SELECT id FROM threads WHERE status = 'ouverte' AND assignee_key = ANY(%s)
+                           AND (%s::text IS NULL OR human_group = %s) ORDER BY id""", (role_keys, group, group)).fetchall()
     for row in rows:
         for step in steps.of(conn, row["id"]):
             steps.leave(conn, step)
-        say(conn, row["id"], who, "abandonnee", reason)
+        say(conn, row["id"], who, "abandonnee", reason, detail=CREW if group else None)
         shut(conn, who, one(conn, row["id"]), "abandonnee")
+    for row in conn.execute("SELECT id FROM threads WHERE status = 'ouverte' AND partner_key = ANY(%s) AND %s::text IS NULL", (role_keys, group)).fetchall():
+        touch(conn, row["id"], "partner_key = NULL", (), True)
 
 
 def reopen(conn, who: Speaker, number: int, text: str) -> dict:
@@ -340,7 +424,7 @@ def reopen(conn, who: Speaker, number: int, text: str) -> dict:
         raise HTTPException(409, f"le fil {row['id']} n'est pas une demande close")
     check_text(text, "raison")
     chart = actors.chart(conn)
-    if not (acts_for(chart, who.key, row["author_key"]) or acts_for(chart, who.key, row["assignee_key"])):
+    if not (acts_for(chart, who.key, row["author_key"]) or acts_for(chart, who.key, row["assignee_key"]) or who.key == row["partner_key"] and turns.is_human(conn, who.key)):
         raise HTTPException(403, "seuls l'auteur et le porteur d'une demande la rouvrent, ou un manager au-dessus d'eux")
     active(conn, row["assignee_name"])
     if row["part_of"] is not None and one(conn, row["part_of"])["status"] != "ouverte":
@@ -416,7 +500,8 @@ def change(conn, who: Speaker, number: int, wish: Change, expected: int) -> dict
         kept = check_dates(row, wish.due if "due" in wish.given else row["due"],
                            (wish.reminders or []) if "reminders" in wish.given else None,
                            wish.queue or (row["queue"] if "reminders" in wish.given else None))
-        if "reminders" in wish.given:
+        if "reminders" in wish.given or row["assignee_key"] == PERSON:
+            # Chez la personne, une autre échéance la lui remontre : elle l'avait rangée pour l'ancienne.
             sets["reminders"] = kept
     if wish.given & {"due", "reminders"}:
         # De nouvelles dates : le rappel déjà venu ne compte plus.
@@ -473,6 +558,25 @@ def star(conn, who: Speaker, row: dict, on: bool) -> dict:
     return one(conn, row["id"])
 
 
+def put_off(conn, who: Speaker, number: int, until: datetime.date | None, up_to: int) -> dict:
+    """La personne a vu ce qu'elle porte, et n'a rien à y faire avant ce jour : cela ne l'attend plus, et revient seul ce matin-là. Sans jour, cela revient
+    maintenant. Un message ou une autre échéance entre-temps se montre quand même."""
+    row = target(conn, number, who)
+    check_open(row)
+    if not who.is_person or row["assignee_key"] != PERSON:
+        raise HTTPException(403, "la personne seule range ce qu'elle porte")
+    check_shown(conn, who, row, up_to)
+    if until is not None and until <= agenda.today():
+        raise HTTPException(422, f"le {said(until)} n'est pas à venir : choisis un jour à partir de demain")
+    days = [until] if until else []
+    if days == row["reminders"]:
+        return row
+    advance(conn, row["id"], PERSON, up_to)
+    say(conn, row["id"], who, "rangee", detail={"reminders": [one_.isoformat() for one_ in days]})
+    touch(conn, row["id"], "reminders = %s, recalled_on = NULL", (days,), True)
+    return one(conn, row["id"])
+
+
 def pass_on(conn, who: Speaker, row: dict, wish: Change) -> dict:
     if wish.given != {"assignee"}:
         raise HTTPException(422, "assignee va seul : passée, la demande arrive en « maintenant » chez son porteur, qui la place")
@@ -486,6 +590,9 @@ def pass_on(conn, who: Speaker, row: dict, wish: Change) -> dict:
             steps.check_carrier(receiver)
         steps.check_closed(conn, row)
     check_about(conn, row["author_key"], receiver, row["about"])
+    humans.check_meeting(conn, row, receiver)
+    partner = turns.partner_after(conn, row, receiver)
+    group = human_group(conn, who, receiver)
     name = actors.get(conn, receiver)["name"]
     is_waiting = row["starts_after"] is not None
     # La personne n'entre pas dans le fil pour autant : ses messages n'iront pas dans sa boîte.
@@ -494,8 +601,8 @@ def pass_on(conn, who: Speaker, row: dict, wish: Change) -> dict:
     # Ses rappels la suivent, sauf chez la personne : elle est déjà dans sa boîte.
     place_ = (("later", place(conn, receiver, "later", row["id"], None, True)) if is_waiting else
               arrival(conn, receiver, row["id"], is_pressing(row), row["starred"]))
-    touch(conn, row["id"], "assignee_key = %s, queue = %s, rank = %s, owner = NULL, reminders = %s",
-          (receiver, *place_, [] if receiver == PERSON else row["reminders"]), True)
+    touch(conn, row["id"], "assignee_key = %s, queue = %s, rank = %s, owner = NULL, reminders = %s, human_group = coalesce(%s, human_group), options = CASE WHEN partner_key IS NULL THEN options END, partner_key = %s",
+          (receiver, *place_, [] if PERSON in (receiver, row["assignee_key"]) else row["reminders"], group, partner), True)
     steps.passed(conn, one(conn, row["id"]))
     return one(conn, row["id"])
 

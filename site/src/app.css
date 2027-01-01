@@ -5,27 +5,35 @@
   color-scheme: light dark;
   --desk: #ffffff; --card: #f2f2f2; --hair: #ececec; --line: #e0e0e0; --edge: #a3a39c; --ink: #252423; --mute: #5f5f5d;
   --primary: #101011; --on-primary: #ffffff; --run: #1f6dba; --wait: #8a6209; --wait-dot: #f0b41e; --idle-dot: #a3a39c;
-  --fail: #c43708; --ok: #8aa620;
+  --fail: #b93206; --halt: #fdebe4; --ok: #8aa620;
+  --g-turquoise: #00757d; --g-violet: #7a35d6; --g-rose: #c2256e; --g-sable: #7d5a45; --g-olive: #5c6b00;
+  --g-bleu: #2456d6; --g-vert: #1f7a34; --g-orange: #a34e00; --g-rouge: #b3261e;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --desk: #080707; --card: #252528; --hair: #262628; --line: #303032; --edge: #6f6f68; --ink: #e3e3e3; --mute: #a1a1a2;
     --primary: #f2f2ef; --on-primary: #141210; --run: #63aaf0; --wait: #f0b41e; --wait-dot: #f0b41e; --idle-dot: #6f6f68;
-    --fail: #f2724a; --ok: #9ec95f;
+    --fail: #f2724a; --halt: #3b1a10; --ok: #9ec95f;
+    --g-turquoise: #00d7af; --g-violet: #af87ff; --g-rose: #ff87af; --g-sable: #d7af87; --g-olive: #d7d75f;
+    --g-bleu: #5f87ff; --g-vert: #87d787; --g-orange: #ff8700; --g-rouge: #ff5f5f;
   }
 }
 @theme inline {
   --color-desk: var(--desk); --color-card: var(--card); --color-hair: var(--hair); --color-line: var(--line); --color-edge: var(--edge);
   --color-ink: var(--ink); --color-mute: var(--mute); --color-primary: var(--primary); --color-on-primary: var(--on-primary);
   --color-run: var(--run); --color-wait: var(--wait); --color-wait-dot: var(--wait-dot); --color-idle-dot: var(--idle-dot);
-  --color-fail: var(--fail); --color-ok: var(--ok);
+  --color-fail: var(--fail); --color-halt: var(--halt); --color-ok: var(--ok);
   --font-sans: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 @layer base {
   html, body, #root { height: 100%; }
   body { @apply bg-desk font-sans text-[15px] leading-[1.4] text-ink antialiased; }
   button { cursor: pointer; }
+  /* Des barres de défilement fines, sans rail, montrées seulement là où se trouve la souris. */
+  * { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+  *:hover, *:focus-within { scrollbar-color: var(--line) transparent; }
   :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 }
+[data-anonymous] [data-named] { visibility: hidden; }
 /* L'écran d'une session n'a pas d'historique : sa barre de défilement ne sert à rien. */
 .xterm .scrollbar { display: none; }

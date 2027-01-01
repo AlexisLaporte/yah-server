@@ -65,6 +65,19 @@ def server():
     shutil.rmtree(root, ignore_errors=True)
 
 
+@pytest.fixture(autouse=True)
+def swept(request):
+    """Chaque essai rend ses bases : gardées jusqu'au bout, elles rempliraient le disque de la machine d'essais."""
+    if "server" not in request.fixturenames:
+        yield
+        return
+    admin = request.getfixturevalue("server")["admin"]
+    yield
+    with psycopg.connect(admin, autocommit=True) as conn:
+        for name, in conn.execute("SELECT datname FROM pg_database WHERE NOT datistemplate AND datname NOT IN ('postgres', 'yah_template')").fetchall():
+            conn.execute(f'DROP DATABASE "{name}" WITH (FORCE)')
+
+
 @pytest.fixture
 def database_name(server) -> str:
     name = f"t_{uuid.uuid4().hex[:12]}"
@@ -105,6 +118,9 @@ KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 
 
 class TestKeys:
+    def fresh(self, kid):
+        return self.get_signing_key_from_jwt("") if kid == "k1" else None
+
     def get_signing_key_from_jwt(self, token):
         return jwt.PyJWK.from_dict({**jwt.algorithms.RSAAlgorithm.to_jwk(KEY.public_key(), as_dict=True), "kid": "k1"})
 
@@ -135,7 +151,7 @@ def fake_webpush(**sent):
 
 def make_app(database_url):
     notifier = Push(PUSH_KEY, transport=fake_webpush, spawn=lambda work: work())
-    return create_app(database_url, entry=ByAccess(ACCESS, PEOPLE), notifier=notifier)
+    return create_app(database_url, entry=ByAccess(ACCESS, PEOPLE), notifier=notifier, is_alone=False)
 
 
 @pytest.fixture

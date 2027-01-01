@@ -42,7 +42,7 @@ pour le clair, la seconde pour le sombre. Dans un terminal, on prend la couleur 
 | rappel | `reminders` | un jour où la demande revient d'elle-même en tête de « maintenant », vers 8 h | « rappel 27/12 » |
 | datée | `returnsOn` | en « plus tard », elle reviendra seule : à son rappel, ou trois jours avant son échéance | « rappel 27/12 », « revient le 02/01 » |
 | j'attends | `waiting` | les demandes ouvertes qu'il a faites à d'autres, et les siennes qu'une personne extérieure doit faire avancer | |
-| pour toi | `waitsPerson` | les demandes ouvertes du rôle à la personne | le compte, en accent |
+| pour toi | `waitsPerson` | les demandes du rôle qui attendent la personne aujourd'hui | le compte, en accent |
 | demande (à la personne) | `assignee: "personne"` | elle attend sa réponse | ● safran |
 | bloqué | `blocking: true` | la même, sans laquelle son auteur ne peut plus avancer | ● rouge `#d63d0a` / `#f2724a` |
 | nouvelle (de la personne) | | un fil qu'elle n'a pas lu, sans rien à répondre | ○ neutre |
@@ -54,4 +54,5 @@ pour le clair, la seconde pour le sombre. Dans un terminal, on prend la couleur 
 - **Rôles d'un projet :** par rang (`rank`), ouverts ou fermés ; les archivés n'y sont pas. La page
   Équipe replie les fermés. Un rôle que yah ne connaît pas (`rank: null`) vient après.
 - **Projets :** chaque projet prend la place de son rôle le plus pressant (il attend la personne, il travaille, il est au repos, il est fermé), puis l'ordre alphabétique départage ; les projets sans session ouverte ne viennent qu'à la fin. `group: null` passe après les autres à rang égal.
+- **Couleur d'un groupe :** le nom d'un groupe peut avoir une couleur (`color` dans `GET /team` et `GET /projects`), la même partout où ce nom sert de titre. Elle ne dit aucun état ; sans elle, rien ne change. Clair, puis sombre : turquoise `#00757d` / `#00d7af`, violet `#7a35d6` / `#af87ff`, rose `#c2256e` / `#ff87af`, sable `#7d5a45` / `#d7af87`, olive `#5c6b00` / `#d7d75f`, bleu `#2456d6` / `#5f87ff`, vert `#1f7a34` / `#87d787`, orange `#a34e00` / `#ff8700`, rouge `#b3261e` / `#ff5f5f`.
 - **Hors projets :** les sessions sans rôle viennent après les projets, puis l'état des machines.

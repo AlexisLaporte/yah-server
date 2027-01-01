@@ -104,3 +104,10 @@ def test_cutting_closes_everything_at_once(conn, people, linked):
     again = links.ask_link(conn, lou, camille)
     links.accept(conn, camille, again)
     assert links.opened_to(conn, lou, again) == []
+
+
+def test_a_closed_account_is_no_longer_there(conn, people, linked):
+    camille, lou, _ = people
+    conn.execute("UPDATE accounts SET closed_at = now() WHERE id = %s", (lou,))
+    refused(403, links.ask, conn, camille, Asking(lou, "Relire"))
+    assert links.people(conn, camille) == []

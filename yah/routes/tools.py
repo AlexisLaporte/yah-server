@@ -48,7 +48,7 @@ def perform(request: Request, author: Author, name: str, arguments: dict, is_con
     with request.app.state.pool.connection() as conn, conn.transaction():
         if (done := idempotency.replayed(conn, author.machine, idempotency_key, digest)) is not None:
             return done
-        work = Call(conn, author, int(time.time() * 1000), is_confirmed, is_agent)
+        work = Call(conn, author, int(time.time() * 1000), is_confirmed, is_agent, request.app.state.propose, request.app.state.share)
         said = {"text": tools.run(work, name, arguments), "threads": list(work.touched.values()), "then": work.then,
                 "version": tools.version()}
         if work.families:

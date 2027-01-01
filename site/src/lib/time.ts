@@ -13,3 +13,6 @@ export function clock(at: number, now = Date.now()): string {
   if (day.toDateString() === new Date(now).toDateString()) return time
   return `${day.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' })} ${time}`
 }
+
+/** Le jour d'ici, « 2026-03-14 ». */
+export const dayOf = (at: Date): string => `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`

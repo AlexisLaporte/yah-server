@@ -7,11 +7,11 @@ import { ConversationPage } from './ConversationPage'
 
 const session: Session = { sid: 's1', machine: 'serveur', name: 'atelier cto', state: 'idle', since: 0, hasScreen: false, link: null }
 const role: Role = {
-  name: 'atelier cto', isKnown: true, manager: null, state: 'idle', since: null, machine: 'serveur', sessions: [session], current: null, restingSince: null,
-  waitsOn: [], asks: 0, blocking: 0, counts: { news: 0, now: 0, later: 0, waiting: 0 },
+  name: 'atelier cto', isKnown: true, manager: null, longName: null, leads: null, helps: null, state: 'idle', since: null, machine: 'serveur', sessions: [session], current: null, restingSince: null,
+  waitsOn: [], asks: 0, blocking: 0, counts: { news: 0, infos: 0, now: 0, later: 0, waiting: 0 }, canOpen: false, cannotOpen: null, opening: null, startup: null,
 }
-const page: RolePage = { role, project: 'atelier', now: [], later: [], questions: [] }
-const team: Team = { alone: [], archivedProjects: 0, awaiting: [], machines: [], person: 'Zoé', priorities: [], projects: [], strays: [] }
+const page: RolePage = { role, project: 'atelier', now: [], later: [], questions: [], stopped: [], news: [], waiting: [], closed: [] }
+const team: Team = { alone: [], archivedProjects: 0, hasAccount: false, waiting: 0, awaiting: [], machines: [], person: 'Zoé', priorities: [], projects: [], strays: [] }
 /** Le flux de yah : la page l'ouvre, l'essai y dit ce qu'il veut. */
 class Flow extends EventTarget {
   static CLOSED = 2

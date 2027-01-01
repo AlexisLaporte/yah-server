@@ -95,8 +95,7 @@ def marks(one: dict) -> str:
     if one["status"] != "ouverte":
         return ref_said(one)
     blocked = '<b class="st-fail">bloquante</b>' if one["blocking"] else ""
-    colour = {"fail": "st-fail", "wait": "st-wait"}.get(heat(one), "") if one["priority"] in ("P1", "P2") else ""
-    rank = f'<b class="{colour}">{esc(one["priority"])}</b>' if one["priority"] else ""
+    rank = '<b class="st-fail">urgent</b>' if one["priority"] == "P1" else ""
     return " · ".join(filter(None, (blocked, rank, returns_said(one), due_said(one), ref_said(one))))
 
 
@@ -145,13 +144,12 @@ def view(title: str, items: list[str], hint: str = "", is_folded: bool = False) 
     return f'<section><h2 class="label">{esc(title)}{count}</h2>{note}{inner}</section>'
 
 
-def of_role(name: str, found: dict, closed: list[dict], rest: str = "") -> str:
-    """Les vues d'un rôle, comme il les a sous les yeux, et ce qu'il a clos en dernier ; `rest` : pourquoi sa
-    demande en cours n'avance pas."""
+def of_role(name: str, found: dict, closed: list[dict]) -> str:
+    """Les vues d'un rôle, comme il les a sous les yeux, et ce qu'il a clos en dernier."""
     doing = current(found["now"])
     return ((view("Nouvelles", [line(one, f"de {actor(one['author'])}", age(one["last"]["at"])) for one in found["news"]])
              if found["news"] else "")
-            + view("Maintenant", [queued(one, "à lire" if is_unopened(one) else "en cours" if one is doing else "", rest=rest if one is doing else "")
+            + view("Maintenant", [queued(one, "à lire" if is_unopened(one) else "en cours" if one is doing else "")
                                   for one in found["now"]])
             + view("Plus tard", [queued(one) for one in found["later"]])
             + view("J'attends", [waited(one) for one in found["waiting"]])
@@ -192,5 +190,5 @@ def facts(one: dict) -> str:
 def home(one: dict, group: str | None) -> str:
     """D'où l'on vient à une demande qui n'est pas dans la boîte de la personne."""
     role = one["assignee"] if one["assignee"] not in (None, PERSON) else one["author"]
-    return crumbs(("Équipe", "/equipe"), *(((group_label(group), project_link(group)),) if group else ()),
+    return crumbs(("Groupes", "/equipe"), *(((group_label(group), project_link(group)),) if group else ()),
                   *(((role, role_link(role)),) if role and role != PERSON else ()), ("Demande" if one["kind"] == "demande" else "Info", None))

@@ -2,10 +2,11 @@
 import re
 from datetime import datetime, time, timedelta
 
-from .. import gestures, history, settings, threads
-from ..rules import PERSON, key, ms
+from .. import gestures, history, settings, threads, turns
+from ..rules import PERSON, is_line, key, ms
 from . import words
-from .call import Call, Refusal, action_of, choice, day, fields, flag, need, only, step_fields, subject, whole
+from .ask import MAX_OPTION
+from .call import Call, Refusal, action_of, day, fields, flag, need, only, step_fields, subject, whole
 from .send import read
 
 NAME = "task"
@@ -13,10 +14,11 @@ DESCRIPTION = (
     "Les demandes que ton rôle porte, et celles qu'il attend, en quatre vues (list) : Nouvelles (ce que tu n'as pas "
     "lu), Maintenant (dans l'ordre, la première que tu as lue en cours ; une demande reçue y arrive seule, « à lire » jusqu'à ce que tu la "
     "lises, une P1 ou une bloquante juste après celle en cours ; les priorités de la personne, ★, en tête), "
-    "Plus tard (elle attend quelque chose ; datée, elle revient seule en maintenant le jour dit), J'attends (tes demandes chez un autre). "
-    "Fais maintenant tout ce que tu peux faire seule, quelle que soit sa priorité : une tâche te prend des minutes, pas des jours. "
-    "Ne range en plus tard (move, queue later) que ce qui attend une réponse, un événement ou une date qu'un autre impose, et dis lequel "
-    "(waiting_for) ; « moins pressé » ou « la semaine prochaine » n'en est pas un. Changer une place : move (at). Un travail qui dure : découpe-le en tâches à toi (create), à l'impératif et dans tes mots. "
+    "Plus tard (à une date, ou quand ce qu'elle attend est clos : elle revient seule), J'attends (tes demandes chez un autre). "
+    "Chaque tâche dit quand la faire (when). NOW est la réponse normale : tu la fais dans cette session, à la suite. Tu travailles en minutes, pas en "
+    "jours : une date proposée par quelqu'un est le plus tard où il l'attend, pas le jour où commencer. Si elle attend une demande chez un autre rôle, ou "
+    "une question posée à la personne, donne son numéro (when « n° 1234 ») : yah te la ramène dès que c'est clos. Ne choisis une date que si commencer "
+    "aujourd'hui est impossible, et dis pourquoi (why). Changer une place : move (at). Un travail qui dure : découpe-le en tâches à toi (create), à l'impératif et dans tes mots. "
     "Un travail partagé : découpe ta demande en étapes (part_of), une par rôle, au lieu d'en ouvrir une autre pour les suivre ; tu sais seule quand toutes sont closes. "
     "Clore : update, status completed avec result (ce qui est fait, avec le commit ou le lien), ou dropped avec la raison ; "
     "une demande reçue, sa clôture arrive à son auteur ; la tienne chez un autre, dropped la retire. Passer à un autre rôle "
@@ -25,6 +27,15 @@ DESCRIPTION = (
     "owner (dans J'attends). get lit un fil. archive cherche dans ce qui est fini, demandes closes et infos, où ton rôle a "
     "pris part (q, since, until) ; sa réponse dit comment lire un échange entier et avoir la suite. Manager : role, pour un "
     "rôle sous toi. Ce que tu attends de la personne : l'outil ask. Une session sans rôle garde une liste sur son poste.")
+# Ce qui s'ajoute, et ce qui change, avec YAH_DELEGATES.
+DELEGATES = ("Une demande a un responsable, qui en répond, et un délégué, qui la fait. Le délégué la clôt lui-même quand c'est son tour ; s'il lui faut une réponse, il rend le tour "
+             "(turn) au lieu de clore ou d'attendre, et le retrouve avec elle.")
+WITH_DELEGATES = {"turn": (
+    "update : donne le tour, avec result : ta part, et ce que tu attends. À un humain (« personne » pour la tienne, ou quelqu'un de ton groupe), ou au rôle qui t'a confié la "
+    "demande. Tu en restes le délégué : sa réponse te rend le tour, et tu la clos. S'il n'a rien à y faire avant un jour précis (un rendez-vous), donne ce jour avec when : elle "
+    "ne lui est montrée comme à faire que ce matin-là.")}
+# Fermés tant que YAH_HUMANS est absent.
+WITH_HUMANS = {"turn", "options"}
 PARAMETERS = {
     "action": {"type": "string", "enum": ["list", "get", "create", "update", "move", "archive"], "description": (
         "Défaut : list")},
@@ -36,28 +47,31 @@ PARAMETERS = {
         "update : completed (faite), dropped (abandonnée, ou ta demande retirée), pending (rouverte)")},
     "result": {"type": "string", "description": (
         "update, avec status : ce qui est fait (avec le commit ou le lien), ou pourquoi tu y renonces")},
-    "queue": {"type": "string", "enum": ["now", "later"], "description": "create (défaut now), move : la file"},
+    "when": {"type": "string", "description": (
+        "create (défaut NOW), update : quand la faire. NOW ; ou le numéro de ce qu'elle attend (« n° 1234 » : une demande, une étape, une question à la "
+        "personne) ; ou une date AAAA-MM-JJ, avec why")},
+    "why": {"type": "string", "description": "create, update, avec une date : pourquoi commencer aujourd'hui est impossible, en une ligne que la personne comprend"},
     "at": {"type": "number", "description": (
-        "create, move : la place dans la file, 1 pour la tête (now : la demande en cours) ; absente, au bout")},
+        "create, move : la place dans sa file, 1 pour la tête (maintenant : la demande en cours) ; absente, au bout")},
     "priority": {"type": "string", "enum": ["P1", "P2", "P3", ""], "description": (
         "create, update : la priorité (vide la retire)")},
     "due": {"type": "string", "description": (
         "create, update : l'échéance, AAAA-MM-JJ (vide la retire) ; seulement une date imposée de l'extérieur, jamais une que tu te donnes")},
-    "reminders": {"type": "array", "items": {"type": "string"}, "description": (
-        "create, update : les jours où elle revient en maintenant, AAAA-MM-JJ ([] les retire)")},
-    "waiting_for": {"type": "string", "description": (
-        "create, move, update : ce qu'attend une demande rangée en plus tard, en une ligne que la personne comprend (« la réponse de X sur Y », "
-        "« la mise en ligne du 5 janvier, fixée par le client ») ; obligatoire pour l'y ranger ou la redater")},
     "ref": {"type": "string", "description": (
         "create, update : le renvoi vers la source (URL https d'une issue GitHub, d'une page de documentation), au lieu d'en "
         "recopier le contenu (vide le retire)")},
     "owner": {"type": "string", "description": "create, update : la personne extérieure pour qui tu la suis (vide le retire)"},
     "assignee": {"type": "string", "description": "update : passe la demande à ce rôle (elle y arrive en « maintenant »)"},
+    "turn": {"type": "string", "description": (
+        "update : donne le tour à un humain (« personne » pour la tienne, ou quelqu'un de ton groupe), avec result : ta part, et ce que tu attends de lui. Vous la portez "
+        "alors à deux ; sa réponse te la rend, et lui seul la clôt. S'il n'a rien à y faire avant un jour précis (un rendez-vous), donne ce jour avec when : elle ne "
+        "lui est montrée comme à faire que ce matin-là.")},
+    "options": {"type": "array", "items": {"type": "string"}, "description": (
+        "update, avec turn : 1 à 3 réponses courtes (80 caractères au plus) qu'il choisit en un clic, la recommandée d'abord ; son choix te rend le tour avec ce "
+        "texte. « C'est fait » et le texte libre sont toujours là en plus")},
     "blocking": {"type": "boolean", "description": "update, ta demande chez un autre : tu ne peux plus avancer sans elle"},
     "part_of": {"type": "number", "description": (
         "create, update : la demande dont celle-ci est une étape (0 l'en sort) ; une étape chez un autre rôle s'ouvre par send")},
-    "starts_after": {"type": "number", "description": (
-        "create, update : l'étape du même ensemble à attendre (0 : ne plus attendre) ; elle démarre seule quand celle-là est faite")},
     "starred": {"type": "boolean", "description": (
         "update : true en fait une priorité de la personne (★), seulement si elle vient de te le demander ; elle seule "
         "retire l'étoile, sur le site")},
@@ -71,7 +85,9 @@ PARAMETERS = {
 }
 ACTIONS = ("list", "get", "create", "update", "move", "archive")
 # Ce qu'un update change d'une demande sans la clore ni la passer.
-CHANGES = ("priority", "due", "reminders", "ref", "waiting_for", "owner", "blocking")
+CHANGES = ("priority", "due", "ref", "owner", "blocking")
+DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+NUMBER = re.compile(r"(?:n\s*°?\s*)?(\d+)", re.IGNORECASE)
 STATUSES = {"completed": "faite", "dropped": "abandonnee"}
 FOUND, RESULT_MAX = 20, 200
 
@@ -112,7 +128,7 @@ def listed(call: Call, role: dict) -> str:
     views, name = queues(call, role["name_key"]), role["name"]
     parts = []
     if views["news"]:
-        parts.append(f"Nouvelles ({len(views['news'])}) — les lire : outil send, action read :\n"
+        parts.append(f"Nouvelles ({words.counted_news(views['news'])}) — les lire : outil send, action read :\n"
                      + "\n".join(f"— {words.news_line(one, name)}" for one in views["news"]))
 
     def ranked(rows: list[dict]) -> str:
@@ -122,7 +138,7 @@ def listed(call: Call, role: dict) -> str:
     parts.append(f"Maintenant (dans l'ordre{said}) :\n{ranked(views['now'])}" if views["now"] else "Maintenant : rien.")
     held, idle = ([one for one in views["later"] if has_reason(one) is wanted] for wanted in (True, False))
     if idle:
-        parts.append(f"Plus tard, sans dire ce qu'elles attendent (fais-les après « maintenant », ou dis-le : update, waiting_for) :\n{ranked(idle)}")
+        parts.append(f"Plus tard, sans dire ce qu'elles attendent (fais-les après « maintenant », ou dis-le : update, when) :\n{ranked(idle)}")
     if held:
         parts.append(f"Plus tard :\n{ranked(held)}")
     if views["waiting"]:
@@ -133,11 +149,6 @@ def listed(call: Call, role: dict) -> str:
 def has_reason(one: dict) -> bool:
     """Une demande en « plus tard » dit-elle ce qu'elle attend : une étape, ou ce que la session en a écrit ?"""
     return bool(one["waitingFor"] or one["startsAfter"])
-
-
-def need_reason(is_held: bool) -> None:
-    need(is_held, "waiting_for : plus tard, c'est pour ce qui attend une réponse, un événement ou une date imposée ; dis lequel. Si tu peux la faire "
-                  "seule, laisse-la en maintenant et fais-la.")
 
 
 def archive(call: Call, given: dict, role: dict) -> str:
@@ -180,25 +191,42 @@ def past(one: dict, said: str | None, now: int) -> str:
 
 # ---------- Changer ----------
 
+
+def planned(call: Call, given: dict) -> dict:
+    """Ce que `when` change d'une demande : sa file, sa date et sa raison, ou le numéro qu'elle attend ; rien s'il n'est pas donné."""
+    raw = str(given.get("when") or "").strip()
+    need(raw or not given.get("why"), "why : avec when, une date.")
+    if not raw:
+        return {}
+    if raw.upper() == "NOW":
+        return {"queue": "now", "reminders": []}
+    if DATE.fullmatch(raw):
+        need(given.get("why"), "why : pourquoi commencer aujourd'hui est impossible ; sinon, when NOW.")
+        return {"queue": "later", "reminders": [day(raw, "when")], **fields({"waiting_for": given["why"]}, "waiting_for")}
+    number = NUMBER.fullmatch(raw)
+    need(number, "when : NOW, le numéro de ce qu'elle attend (« n° 1234 »), ou une date AAAA-MM-JJ avec why.")
+    return {"starts_after": call.number(number[1], "when")}
+
+
 def create(call: Call, given: dict) -> str:
-    only(given, "create", "role", "subject", "description", "queue", "at", "priority", "due", "reminders", "ref", "waiting_for", "owner", "part_of", "starts_after")
+    only(given, "create", "role", "subject", "description", "when", "why", "at", "priority", "due", "ref", "owner", "part_of")
     need(not given.get("role") or words.is_role(call.role, str(given["role"])),
          "create : une demande à un autre rôle part par l'outil send, kind « demande ».")
-    title, found = subject(given), fields(given, "priority", "due", "reminders", "ref", "waiting_for", "owner")
+    title, found, plan = subject(given), fields(given, "priority", "due", "ref", "owner"), planned(call, given)
     owner = found.get("owner")
-    need(not owner or not {"queue", "at"} & given.keys(), "owner : la demande attend une personne extérieure, elle n'est dans aucune file (ni queue, ni at).")
-    queue = None if owner else choice(given, "queue", ("now", "later"), "now")
-    need_reason(queue != "later" or "waiting_for" in found or bool(given.get("starts_after")))
-    need("waiting_for" not in found or queue == "later", "waiting_for : avec queue later.")
+    if owner:
+        # Elle attend une personne extérieure, dans aucune file ; une date dit quand la relancer.
+        need("at" not in given and "starts_after" not in plan, "owner : la demande attend une personne extérieure ; when : seulement une date, pour la relancer.")
+        plan = {"reminders": plan.get("reminders", [])}
+    queue = None if owner else plan.get("queue", "now")
     call.hold()
-    place = {} if owner else after(queues(call, call.me_key)[queue], given.get("at"))
+    place = {} if owner or "starts_after" in plan else after(queues(call, call.me_key)[queue], given.get("at"))
     wish = gestures.Opening(kind="demande", subject=title, text=str(given.get("description") or "").strip() or None, actor=call.role,
-                            queue=queue, is_placed=bool(place), **place, **found, **step_fields(call, given))
+                            is_placed=bool(place), **{**step_fields(call, given), **place, **found, "queue": queue, **plan})
     one = call.gesture("création", lambda who: gestures.open_thread(call.conn, who, wish))
     where = f", portée pour {owner} (dans J'attends)" if owner else f" en {words.QUEUES[one['queue']]}"
-    if one["partOf"]:
-        where += f", {words.step_of(one)}{', ' + words.waits(one) if one['startsAfter'] else ''}"
-    return f"Tâche n° {one['id']} créée{where}{returning(one)}."
+    said = ", ".join(filter(None, [words.step_of(one), words.waits(one)]))
+    return f"Tâche n° {one['id']} créée{where}{said and f', {said}'}{returning(one)}."
 
 
 def after(queue: list[dict], at: object, moved: int | None = None) -> dict:
@@ -216,14 +244,10 @@ def returning(one: dict) -> str:
 
 
 def move(call: Call, given: dict, row: dict, role: dict) -> str:
-    only(given, "move", "role", "id", "queue", "at", "waiting_for")
-    found = fields(given, "waiting_for")
-    queue = given.get("queue") or row["queue"]
-    need(queue in words.QUEUES, "queue : now ou later.")
-    need_reason(queue != "later" or bool(found) or row["queue"] == "later")
-    need(not found or queue == "later", "waiting_for : avec queue later.")
-    place = after(queues(call, role["name_key"])[queue], given.get("at"), row["id"])
-    one = change(call, row, queue=queue, **place, **found)
+    only(given, "move", "role", "id", "at")
+    queue = row["queue"]
+    need(queue in words.QUEUES, "move : cette demande n'est dans aucune file.")
+    one = change(call, row, queue=queue, **after(queues(call, role["name_key"])[queue], given.get("at"), row["id"]))
     placed = next(rank for rank, each in enumerate(queues(call, role["name_key"])[queue], 1) if each["id"] == row["id"])
     return f"{words.named(one)} rangée en {words.QUEUES[queue]}, place {placed}{returning(one)}."
 
@@ -233,38 +257,65 @@ def change(call: Call, row: dict, arrives: bool = False, **fields_: object) -> d
     return call.gesture(f"n° {row['id']}", lambda who: gestures.change(call.conn, who, row["id"], wish, row["version"]), arrives)
 
 
+def offers(raw: object) -> list[str]:
+    found = [" ".join(words.plain(str(one)).split()) for one in raw] if isinstance(raw, list) else []
+    need(1 <= len(found) <= 3 and len(set(found)) == len(found) and all(is_line(one, MAX_OPTION) for one in found),
+         f"options : 1 à 3 réponses distinctes de {MAX_OPTION} caractères au plus, la recommandée d'abord.")
+    return found
+
+
 def update(call: Call, given: dict, row: dict) -> str:
-    only(given, "update", "role", "id", "status", "result", *CHANGES, "assignee", "starred", "part_of", "starts_after")
-    alone = next((name for name in ("starred", "status", "assignee") if name in given), None)
+    only(given, "update", "role", "id", "status", "result", *CHANGES, "when", "why", "assignee", "starred", "part_of", "turn", "options")
+    alone = next((name for name in ("starred", "status", "assignee", "turn") if name in given), None)
     if stepped := step_fields(call, given):
-        need(not given.keys() - {"action", "role", "id", "part_of", "starts_after"}, "part_of, starts_after : le reste dans un autre update.")
+        need(not given.keys() - {"action", "role", "id", "part_of"}, "part_of : le reste dans un autre update.")
         one = change(call, row, **stepped)
-        return f"{words.named(one)} : {words.step_of(one) or 'demande à part'}{', ' + words.waits(one) if one['startsAfter'] else ''}."
+        return f"{words.named(one)} : {words.step_of(one) or 'demande à part'}."
     if alone:
-        others = [name for name in (*CHANGES, "assignee", "status", "starred", "result")
-                  if name in given and name != alone and (alone, name) != ("status", "result")]
-        need(not others, f"{alone} : seul{' (avec result)' if alone == 'status' else ''} ; {', '.join(others)} dans un autre update.")
+        others = [name for name in (*CHANGES, "when", "why", "assignee", "status", "starred", "turn", "result", "options")
+                  if name in given and name != alone and (alone, name) not in (("status", "result"), ("turn", "result"), ("turn", "options"), ("turn", "when"), ("turn", "why"))]
+        need(not others, f"{alone} : seul{' (avec result)' if alone in ('status', 'turn') else ''} ; {', '.join(others)} dans un autre update.")
     if alone == "starred":
         need(given["starred"] is True, "starred : seulement true ; la personne seule retire l'étoile, sur le site.")
         return f"{words.named(change(call, row, starred=True))} étoilée : une priorité de la personne, en tête de maintenant jusqu'à ce qu'elle soit finie."
+    if alone == "turn":
+        said = str(given.get("result") or "").strip()
+        need(said, "turn : avec result, ta part et ce que tu attends de lui.")
+        offered = offers(given["options"]) if "options" in given else None
+        on = day(given["when"], "when") if str(given.get("when") or "").strip().upper() not in ("", "NOW") else None
+        one = call.gesture(f"n° {row['id']}", lambda who: turns.give(call.conn, who, row["id"], str(given["turn"]).strip(), said, row["version"], offered, on), arrives=True)
+        if on is not None:
+            return f"{words.named(one)} : le tour est à {words.who(one['assignee'])}, le {words.day(one['returnsOn'])}. D'ici là elle est annoncée une fois, puis rangée. Elle est dans J'attends."
+        return (f"{words.named(one)} : le tour est à {words.who(one['assignee'])}, qui la clôt ou te la rend. Elle est dans J'attends."
+                + ("" if offered else " Sans réponse proposée, il doit écrire la sienne : la prochaine fois, donne-lui 1 à 3 réponses à choisir (options)."))
+    need("options" not in given, "options : avec turn.")
     if alone == "assignee":
         one = change(call, row, arrives=True, assignee=str(given["assignee"]).strip())
+        if one["startsAfter"] and one["assignee"] == PERSON:
+            return f"{words.named(one)} passée à la personne : elle ne la verra qu'une fois n° {one['startsAfter']} close."
         return f"{words.named(one)} passée à {words.who(one['assignee'])} : elle l'a en {'Nouvelles' if one['assignee'] == PERSON else 'maintenant'}."
     if alone == "status":
         return close(call, given["status"], str(given.get("result") or "").strip(), row)
     need("result" not in given, "result : avec status completed ou dropped.")
-    found = fields(given, *CHANGES[:-1])
+    found, plan = fields(given, *CHANGES[:-1]), planned(call, given)
     if "blocking" in given:
         found["blocking"] = flag(given, "blocking")
-    if "owner" in found and found["owner"] is None and row["owner"]:
+    need(found or plan, "update : status, when, priority, due, ref, owner, blocking, starred ou assignee.")
+    owner = found.get("owner", row["owner"])
+    if owner:
+        need(not plan or plan.get("queue") == "later", f"when : la demande attend « {owner} » ; une date pour la relancer, ou owner vide pour la reprendre.")
+        plan = {"reminders": plan["reminders"]} if plan else {}
+    elif row["owner"] and not plan:
         # La demande n'attend plus personne dehors : elle revient dans une file.
-        found["queue"] = "now"
-    is_later = row["queue"] == "later" and "queue" not in found
-    need("waiting_for" not in found or is_later, "waiting_for : pour une demande en plus tard (move, queue later).")
-    need_reason(not is_later or not (found.get("due") or found.get("reminders")) or "waiting_for" in found or bool(row["waiting_for"] or row["starts_after"]))
-    need(found, "update : status, priority, due, reminders, ref, waiting_for, owner, blocking, starred ou assignee.")
-    one = change(call, row, **found)
-    return f"{words.named(one)} mise à jour{', de retour en maintenant' if 'queue' in found else ''}{returning(one)}."
+        plan = {"queue": "now"}
+    awaited = plan.pop("starts_after", None)
+    if awaited is not None and row["owner"]:
+        plan["queue"] = "now"
+    one = change(call, row, **found, **plan) if found or plan else threads.header(row)
+    if awaited is not None:
+        one = change(call, threads.one(call.conn, row["id"]), starts_after=awaited)
+    where = f", en {words.QUEUES[one['queue']]}" if one["queue"] and (plan or awaited is not None) else ""
+    return f"{words.named(one)} mise à jour{where}{', ' + words.waits(one) if one['startsAfter'] else ''}{returning(one)}."
 
 
 def close(call: Call, status: object, result: str, row: dict) -> str:

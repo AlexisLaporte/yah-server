@@ -1,5 +1,6 @@
 """La PWA et ses notifications : fichiers servis sans identification, inscription d'un appareil par la
 personne, une demande poussée à chaque appareil quand elle lui arrive (hors pause), un appareil disparu oublié."""
+import hashlib
 import json
 
 import pytest
@@ -29,7 +30,7 @@ def test_the_app_files_are_served_behind_access(app_client):
     app_client.headers["Cf-Access-Jwt-Assertion"] = assertion(email="camille@exemple.fr", sub="u-1")
     manifest = app_client.get("/manifest.webmanifest")
     assert manifest.status_code == 200 and manifest.headers["content-type"] == "application/manifest+json"
-    assert json.loads(manifest.content)["start_url"] == "/equipe"
+    assert json.loads(manifest.content)["start_url"] == "/a-faire"
     for path in ("/sw.js", "/push.js"):
         answer = app_client.get(path)
         assert answer.status_code == 200 and answer.headers["content-type"].startswith("text/javascript")
@@ -37,7 +38,7 @@ def test_the_app_files_are_served_behind_access(app_client):
 
 
 def test_pages_load_the_one_script_of_yah_and_nothing_else(app_client):
-    page = app_client.get("/boite", headers=as_person())
+    page = app_client.get("/reglages", headers=as_person())
     policy = page.headers["Content-Security-Policy"]
     assert "script-src 'self'" in policy and "'unsafe-inline'" not in policy.split("style-src")[0]
     assert '<script src="/push.js" defer></script>' in page.text and 'rel="manifest"' in page.text
@@ -70,7 +71,7 @@ def test_a_demand_to_the_person_is_pushed_to_each_device(app_client, crew):
 
 def test_nothing_is_pushed_during_the_pause(app_client, crew):
     app_client.post("/push/subscriptions", json=DEVICE, headers=as_person())
-    assert app_client.post("/boite/pause", data={"action": "on"}, headers=as_person(),
+    assert app_client.post("/reglages/pause", data={"action": "on"}, headers=as_person(),
                            follow_redirects=False).status_code == 303
     start(crew["serveur"], "personne", blocking=True)
     assert PUSHED == []
@@ -117,4 +118,27 @@ def test_without_a_key_nothing_is_sent(app_database):
     app = create_app(app_database, entry=ByAccess(conftest.ACCESS, conftest.PEOPLE), notifier=Push(None))
     with TestClient(app) as client:
         assert client.post("/push/subscriptions", json=DEVICE, headers=as_person()).status_code == 503
-        assert 'data-key=""' in client.get("/boite", headers=as_person()).text
+        assert 'data-key=""' in client.get("/reglages", headers=as_person()).text
+
+
+def test_a_refused_device_is_said_and_taken_out_from_another(app_client, crew, monkeypatch):  # noqa: F811
+    app_client.post("/push/subscriptions", json=DEVICE, headers=as_person())
+
+    def devices():
+        answer = app_client.get("/api/settings", headers=as_person())
+        assert DEVICE["endpoint"] not in answer.text and DEVICE["keys"]["auth"] not in answer.text
+        return answer.json()["devices"]
+    (one,) = devices()
+    assert (one["id"], one["label"], one["lastSentAt"], one["isRefused"]) == (hashlib.sha256(DEVICE["endpoint"].encode()).hexdigest(), "Chrome Android", None, False)
+
+    class Refusal:
+        status_code = 403
+
+    def refuse(**_):
+        raise WebPushException("autre clé", response=Refusal())
+    monkeypatch.setattr(app_client.app.state.push, "transport", refuse)
+    start(crew["serveur"], "personne", options=["a", "b"])
+    assert [each["isRefused"] for each in devices()] == [True]
+    for bad in ({}, {"id": "x"}, {"id": one["id"], "endpoint": DEVICE["endpoint"]}):
+        assert app_client.post("/push/subscriptions/remove", json=bad, headers=as_person()).status_code == 422
+    assert app_client.post("/push/subscriptions/remove", json={"id": one["id"]}, headers=as_person()).json() == {"removed": 1} and devices() == []

@@ -94,7 +94,7 @@ def test_dates_are_checked(crew, at):  # noqa: F811
     refused(call(laptop, "POST", "/threads", kind="demande", to={"actor": "yah client"}, subject="S", text="t", reminders=[day(3)]), "son porteur")
     given = start(laptop, "yah cto", role="yah client")["id"]
     refused(on(laptop, given, role="yah client", method="PATCH", reminders=[day(3)]), "yah cto", status=403)
-    assert unread(on(laptop, given, role="chief alpha", method="PATCH", reminders=[day(3)]).json())["yah cto"] == 2
+    assert unread(on(laptop, given, role="chief alpha", method="PATCH", reminders=[day(3)]).json())["yah cto"] == 1
     assert head(laptop, given)["messages"][-1]["detail"] == {"reminders": [day(3)]}
     assert on(laptop, given, method="PATCH", assignee="personne").json()["reminders"] == []
     # Close, elle n'a plus de rappel.
@@ -231,7 +231,7 @@ def test_the_matrix(app_client, crew, at):  # noqa: F811
     start(laptop, "personne", subject="On publie ?")
     page = get(app_client, "/taches")
     assert cells(page) == [[1, 1, 1], [1, 0, 0], [1, 1, 0]]
-    assert "7 ouvertes" in page and "2 remontent" in page and "chez 2 rôles" in page and "On publie ?" not in page
+    assert "7 ouvertes" in page and "2 remontent" in page and "chez 2 agents" in page and "On publie ?" not in page
     assert "Livrer &lt;Star&gt;" in page and "<Star>" not in page
     assert "les 2 tâches sans priorité" in page and "1 attend quelqu'un d'extérieur" in page
     listed = page[page.index('<ul class="items tasks">'):]
@@ -242,8 +242,6 @@ def test_the_matrix(app_client, crew, at):  # noqa: F811
     assert "bloque yah cto" in rising[rising.index("Ce qui remonte"):]
     outside = get(app_client, "/taches?case=dehors")
     assert "attend Sacha" in outside[outside.index("Chez quelqu"):]
-    assert cells(get(app_client, "/projet/harness")) == cells(page)
-    assert 'href="/projet/harness?case=p1-later#demandes"' in get(app_client, "/projet/harness")
 
 
 def test_the_person_dates_a_demand(app_client, crew, at):  # noqa: F811
@@ -263,7 +261,7 @@ def test_the_person_dates_a_demand(app_client, crew, at):  # noqa: F811
     page = get(app_client, f"/demande/{number}?ok=quand")
     assert "Enregistré." in page and "Sans rappel, elle revient 3 jours avant" in page and "16/03" in page
     assert post(when="dated", reminder=day(4))["reminders"] == [day(4)]
-    assert "Revient en Now le 14/03 vers 8 h." in get(app_client, f"/demande/{number}")
+    assert "Revient le 14/03 vers 8 h." in get(app_client, f"/demande/{number}")
     # L'échéance ramenée avant un rappel l'emporte ; le rappel se retire d'un geste ; rien de changé, rien d'écrit.
     assert post(when="dated", due=day(3), reminder=day(2))["reminders"] == [day(2)]
     before = head(laptop, number)

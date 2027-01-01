@@ -7,10 +7,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from .. import todos
+from .. import settings, todos
 from ..todos import Who
-from .edit import respond, same_origin
-from .site import APP
+from .edit import Person, person_of, respond, same_origin
+from .shell import shell
 
 router = APIRouter()
 
@@ -36,12 +36,21 @@ Me = Annotated[Who, Depends(caller)]
 
 @router.get("/a-faire", response_class=HTMLResponse)
 def page(_: Who = Depends(anyone)) -> HTMLResponse:
-    return respond((APP / "index.html").read_text())
+    return respond(shell())
+
+
+@router.get("/a-faire/{number}", response_class=HTMLResponse)
+def page_with_a_task(number: int, _: Person = Depends(person_of)) -> HTMLResponse:
+    """La tâche est à la personne de l'espace : un membre n'a que sa liste."""
+    if not settings.has_screens_suite():
+        raise HTTPException(404, "aucune page à cette adresse")
+    return respond(shell())
 
 
 def everything(request: Request, me: Who) -> todos.Todos:
     with request.app.state.pool.connection() as conn:
-        return todos.everything(conn, me, request.app.state.entry.people())
+        found = todos.everything(conn, me, request.app.state.entry.people())
+    return found.model_copy(update={"hasProjects": request.app.state.share is not None})
 
 
 @router.get("/api/todos")

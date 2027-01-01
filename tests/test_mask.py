@@ -22,15 +22,21 @@ def test_a_value_is_known_by_its_name(before, secret, after):
     assert masked(f"{before}{secret}{after}") == f"{before}{MASK}{after}"
 
 
+@pytest.mark.parametrize("prefix", ["re_Ab3dEf9h_", "whsec_", "npm_", "GOCSPX-", "ya29.", "SG." + "a" * 22 + "."])
+def test_a_value_is_known_by_its_form(prefix):
+    assert masked(f"la clé {prefix}{'x1Y2' * 8} est là") == f"la clé {MASK} est là"
+
+
 @pytest.mark.parametrize("plain", [
     "Le token expire demain, pense au secret de la recette", "3 tests passés · tâche-suivante · https://github.com/a/b",
     "password: requis", "le mot de passe a changé", "http://localhost:5010/equipe", "commit abc1234 : la clé du rôle",
+    "re_essai_de_nom_de_fonction_longue", "npm_config",
 ])
 def test_ordinary_text_stays(plain):
     assert masked(plain) == plain
 
 
-@pytest.mark.parametrize("piece", ["secret_", "token-", "://a:", "://:", "eyJaaaaaaaa-", "-----BEGIN ", "api_key", "password ", "bearer "])
+@pytest.mark.parametrize("piece", ["secret_", "token-", "://a:", "://:", "eyJaaaaaaaa-", "-----BEGIN ", "api_key", "password ", "bearer ", "re_Ab3dEf9h_", "SG.aaaaaaaaaaaaaaaaaaaa."])
 def test_no_text_can_block_the_service(piece):
     text = piece * (240_000 // len(piece))
     start = time.monotonic()

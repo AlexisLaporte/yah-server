@@ -1,7 +1,11 @@
 """L'accès à l'API, et les bornes d'un texte."""
+import jwt
+import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from conftest import assertion, based_on, seat, text
+from yah.access import Access
+from yah.oidc import Keys
 
 
 def test_requests_without_a_known_token_are_refused(app_client, machines):
@@ -34,3 +38,10 @@ def test_a_text_is_bounded(machines):
     refused = text(vps, "/actors/yah%20cto/card", "é" * 8001)
     assert refused.status_code == 422 and "8 000 caractères au plus" in refused.text
     assert text(vps, "/actors/yah%20cto/card", "-----BEGIN PRIVATE KEY-----").status_code == 422
+
+
+def test_a_mute_cloudflare_refuses_without_an_error():
+    def read(url, timeout):
+        raise TimeoutError
+    with pytest.raises(jwt.PyJWKClientError):
+        Access("https://equipe.cloudflareaccess.com", "a", Keys("https://equipe.cloudflareaccess.com/certs", read)).verify(assertion())

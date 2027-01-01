@@ -74,6 +74,8 @@ droits exacts : 503 sinon.
 
 ## 7. Les notifications
 
+En option, pour le service en ligne : le récapitulatif par e-mail, cinq réglages qui vont ensemble (`yah/post.py`). `yah check` refuse un réglage à moitié.
+
 En option : `YAH_VAPID_PRIVATE_KEY`, une clé privée P-256 en base64url (`docs/pages.md`). Sans elle, rien ne part.
 
 ## Sauvegarder

@@ -1,12 +1,15 @@
 """L'équipe d'un coup : groupes → rôles → sessions ouvertes, leur demande en cours, ce qui attend la
 personne, la dernière session fermée à reprendre ; et ce que le mod publie pour rejoindre ou reprendre."""
+import datetime
+
 import psycopg
 
 from conftest import actor, assertion, quoted, seat, text
 from test_reservations import reserved  # noqa: F401 (fixture)
 from test_sessions import now, publish, session
-from test_threads import call, crew, on, start, views  # noqa: F401 (fixture)
+from test_threads import BAND, call, crew, on, start, views  # noqa: F401 (fixture)
 
+from yah import agenda
 from yah.ui_demands import rest_said
 
 
@@ -131,7 +134,7 @@ def test_roles_follow_their_rank_and_archived_ones_leave_the_team(machines):
 
 def test_the_team_counts_the_threads_of_each_role(crew):
     laptop, vps = crew["portable"], crew["serveur"]
-    empty = {"now": None, "urgent": {"count": 0, "first": None}, "counts": {"news": 0, "now": 0, "later": 0, "waiting": 0}, "waitsPerson": {"open": 0, "blocking": 0}}
+    empty = {"now": None, "urgent": {"count": 0, "first": None}, "counts": {"news": 0, "infos": 0, "now": 0, "later": 0, "waiting": 0}, "waitsPerson": {"open": 0, "blocking": 0}}
 
     def counted(role):
         return {k: v for k, v in role_of(vps.call("GET", "/team").json(), role).items() if k in empty}
@@ -148,9 +151,9 @@ def test_the_team_counts_the_threads_of_each_role(crew):
     nothing = empty["urgent"]
     assert counted("yah client") == {"now": {"id": first, "subject": "La première", "starred": False, "priority": None,
                                              "blocking": False, "due": None, "urgency": "low", "changedAt": changed}, "urgent": nothing, "waitsPerson": {"open": 2, "blocking": 1},
-                                     "counts": {"news": 1, "now": 3, "later": 1, "waiting": 3}}
+                                     "counts": {"news": 1, "infos": 1, "now": 3, "later": 1, "waiting": 3}}
     # Les mêmes comptes que ses vues ; ranger change la demande en cours.
-    assert {k: len(v) for k, v in views(laptop, "yah client").items()} == counted("yah client")["counts"]
+    assert {k: len(v) for k, v in views(laptop, "yah client").items()} == {k: n for k, n in counted("yah client")["counts"].items() if k != "infos"}
     assert views(laptop, "yah client")["news"] == [told] and views(laptop, "yah client")["now"] == [first, second, asked]
     # Une demande jamais lue n'est pas en cours, même seule dans la liste.
     arrived = start(laptop, "yah cto", role="chief beta")["id"]
@@ -185,6 +188,11 @@ def test_a_role_at_rest_with_work_in_hand_is_stalled(crew, database):
     assert stalled(state="idle", stateAt=long_ago) is None
     on(laptop, held, "/close", role="yah client", status="abandonnee", result="Plus utile")
     assert stalled(state="idle", stateAt=long_ago) == long_ago
+    # Au repos, mais elle reprendra seule : un travail de fond récent, un réveil à venir ou tout juste passé.
+    for awaits, said in (({"kind": "work", "since": long_ago}, None), ({"kind": "work", "since": now() - 7 * 3600_000}, long_ago),
+                         ({"kind": "wakeup", "since": long_ago, "until": now() + 60_000}, None), ({"kind": "wakeup", "since": long_ago, "until": now() - 60_000}, None),
+                         ({"kind": "wakeup", "since": long_ago, "until": now() - 10 * 60_000}, long_ago), (None, long_ago)):
+        assert stalled(state="idle", stateAt=long_ago, awaits=awaits) == said, awaits
     # Une machine muette ne dit plus ce que font ses sessions.
     with psycopg.connect(database) as conn:
         conn.execute("UPDATE session_snapshots SET published_at = now() - interval '1 day'")
@@ -271,3 +279,18 @@ def test_a_role_says_its_state_and_since_when(machines):
     assert told(session("yah cto", state="waiting", waiting="reply", stateAt=2000)) == ("idle", 2000)
     gone = session("yah cto", closed=True)
     assert told(gone) == ("closed", gone["closedAt"])
+
+
+def test_what_the_person_put_off_does_not_wait_for_her(crew):
+    """Une demande remise à plus tard ne fait pas dire au rôle qu'il attend une réponse."""
+    laptop = crew["portable"]
+
+    def role():
+        return role_of(laptop.call("GET", "/team").json(), "yah client")
+    asked = start(laptop, "personne", role="yah client", blocking=True)["id"]
+    assert role()["waitsPerson"] == {"open": 1, "blocking": 1}
+    until = (agenda.today() + datetime.timedelta(days=9)).isoformat()
+    assert on(laptop, asked, "/put-off", None, headers=BAND, upTo=asked, until=until).status_code == 200
+    assert role()["waitsPerson"] == {"open": 0, "blocking": 0}
+    kept = on(laptop, asked, "/put-off", None, headers=BAND, upTo=asked, until=None)
+    assert kept.status_code == 200 and role()["waitsPerson"] == {"open": 1, "blocking": 1}

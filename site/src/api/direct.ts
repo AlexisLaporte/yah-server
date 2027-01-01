@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { placed } from '@/lib/place'
 
 /** Pourquoi rien ne se montre : `lost`, le flux est fermé pour de bon ; les autres viennent de yah ou de la machine. */
 export type Why = 'wait' | 'offline' | 'terminal' | 'setting' | 'closed' | 'mask' | 'sign' | 'lost'
@@ -16,7 +17,7 @@ export function useDirect<T>(kind: 'screen' | 'talk', sid: string | undefined, o
     const open = () => {
       close()
       setWhy('wait')
-      source = new EventSource(`/api/sessions/${encodeURIComponent(sid)}/${kind}`)
+      source = new EventSource(placed(`/api/sessions/${encodeURIComponent(sid)}/${kind}`))
       source.addEventListener(kind, it => { take.current(JSON.parse(it.data) as T); setWhy(null) })
       source.addEventListener('absent', it => setWhy((JSON.parse(it.data) as { why: Why }).why))
       // Une coupure se répare seule ; un refus (session fermée, connexion expirée) ferme le flux pour de bon.

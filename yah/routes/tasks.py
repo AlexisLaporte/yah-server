@@ -6,17 +6,20 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse
 
-from .. import gestures, threads, ui_boite, ui_demands, ui_tasks
+from .. import gestures, settings, threads, ui_boite, ui_demands, ui_tasks
 from ..rules import PERSON, Refused
 from ..team import team
 from .boite import Fields, back, detail, form, perform, thread_view
 from .edit import Person, person_of, respond, same_origin
+from .shell import shell
 
 router = APIRouter()
 
 
 @router.get("/taches", response_class=HTMLResponse)
 def index(request: Request, case: str = "", person: Person = Depends(person_of)) -> HTMLResponse:
+    if settings.has_screens():
+        return respond(shell())
     with request.app.state.pool.connection() as conn:
         rows = threads.select(conn, "t.status = 'ouverte' AND t.assignee_key <> %s", (PERSON,), "t.id")
         rests = ui_demands.rests([one for group in team(conn)["groups"] for one in group["roles"]])
@@ -34,10 +37,7 @@ def arrange(conn, who: gestures.Speaker, number: int, fields: Fields) -> None:
     (one,) = threads.placed([threads.one(conn, number)])
     if fields.get("when") not in ui_tasks.COLUMNS or not fields.get("version", "").isdigit() or fields.get("priority", "") not in ("", *ui_tasks.PRIORITIES):
         raise HTTPException(400, "formulaire incomplet")
-    try:
-        changes = ui_tasks.wished(one, fields["when"], day_in(fields, "due"), day_in(fields, "reminder"), fields.get("drop", ""))
-    except ValueError as error:
-        raise Refused(str(error)) from None
+    changes = ui_tasks.wished(one, fields["when"], day_in(fields, "due"), day_in(fields, "reminder"), fields.get("drop", ""))
     if (priority := fields.get("priority") or None) != one["priority"]:
         changes["priority"] = priority
     if changes:

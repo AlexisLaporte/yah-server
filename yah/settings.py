@@ -24,6 +24,57 @@ def check() -> None:
     origin(), workspace_root(), timezone()
 
 
+def has_humans() -> bool:
+    """YAH_HUMANS=1 : une personne en fait entrer une autre dans un groupe (groups_page.py), et une demande se porte à deux (turns.py). Éteint sinon."""
+    return os.environ.get("YAH_HUMANS") == "1"
+
+
+def has_invitations() -> bool:
+    """YAH_INVITATIONS=1, en plus de YAH_HUMANS : inviter dans un groupe par un lien (entry_page.py). Éteint sinon."""
+    return has_humans() and os.environ.get("YAH_INVITATIONS") == "1"
+
+
+def has_delegates() -> bool:
+    """YAH_DELEGATES=1 : une tâche a un responsable et un délégué (turns.py) : le tour se rend aussi à un rôle, le délégué clôt lui-même, et la personne confie, découpe et
+    porte une étape. Éteint sinon."""
+    return os.environ.get("YAH_DELEGATES") == "1"
+
+
+def has_screens() -> bool:
+    """YAH_SCREENS=1 : les tâches et les groupes se lisent dans l'application (site/), et les anciennes pages y mènent. Éteint sinon."""
+    return os.environ.get("YAH_SCREENS") == "1"
+
+
+def has_programmes() -> bool:
+    """YAH_PROGRAMMES=1 : le programme d'un rôle peut lui ouvrir une demande, donc rouvrir sa session (scripts/reveiller.py). Éteint sinon."""
+    return os.environ.get("YAH_PROGRAMMES") == "1"
+
+
+def has_screens_end() -> bool:
+    """YAH_SCREENS_END=1, en plus de YAH_SCREENS_SUITE : l'activité, la recherche et les dernières pages se lisent dans l'application. Éteint sinon."""
+    return has_screens_suite() and os.environ.get("YAH_SCREENS_END") == "1"
+
+
+def has_screens_side() -> bool:
+    """YAH_SCREENS_SIDE=1, en plus de YAH_SCREENS_END : menu de côté, liste et panneau. Éteint sinon."""
+    return has_screens_end() and os.environ.get("YAH_SCREENS_SIDE") == "1"
+
+
+def has_screens_graph() -> bool:
+    """YAH_SCREENS_GRAPH=1, en plus de YAH_SCREENS_SIDE : le graphe des agents. Éteint sinon."""
+    return has_screens_side() and os.environ.get("YAH_SCREENS_GRAPH") == "1"
+
+
+def has_screens_suite() -> bool:
+    """YAH_SCREENS_SUITE=1, en plus de YAH_SCREENS : le second lot de la refonte (la fiche d'un agent et le reste). Éteint sinon."""
+    return has_screens() and os.environ.get("YAH_SCREENS_SUITE") == "1"
+
+
+def has_places() -> bool:
+    """YAH_PLACES=1, en plus de YAH_HUMANS : une personne observe un groupe, elle le lit sans y écrire (members.py). Éteint, ses observateurs n'y voient plus rien."""
+    return has_humans() and os.environ.get("YAH_PLACES") == "1"
+
+
 @cache
 def origin() -> str:
     value = os.environ["YAH_ORIGIN"]

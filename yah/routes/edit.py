@@ -12,11 +12,11 @@ sans être échappée ; la politique de contenu n'admet ni script ni cadre.
 import urllib.parse
 from dataclasses import dataclass
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from .. import history, settings, threads, ui, ui_demands, ui_tasks
+from .. import awaiting, history, settings, threads, ui, ui_demands, ui_tasks
 from ..auth import Author
 from ..documents import LIVE, Text
 from ..reservations import BROWSER
@@ -44,15 +44,18 @@ HEADERS = {
 class Person:
     name: str
     sub: str
-    # Les fils qui l'attendent (la pastille de « Boîte » dans chaque page).
+    # Ce qui attend un geste d'elle (la pastille de « Pour moi » dans chaque page).
     waiting: int = 0
+    # Le service en ligne a une page de compte (host.py) ; une installation à une seule personne n'en a pas.
+    has_account: bool = False
+    is_fresh: bool = True
 
 
 def person_of(request: Request) -> Person:
     known = request.app.state.entry.person(request)
     with request.app.state.pool.connection() as conn:
-        waiting = threads.count_for_person(conn)
-    return Person(name=known.name, sub=known.sub, waiting=waiting)
+        waiting = awaiting.count(conn)
+    return Person(name=known.name, sub=known.sub, waiting=waiting, has_account=request.app.state.has_accounts, is_fresh=known.is_fresh)
 
 
 def same_origin(origin: str | None = Header(default=None)) -> None:
@@ -80,18 +83,21 @@ def versions_of(conn, text: Text) -> list[dict]:
 
 
 @router.get("/edit", response_class=HTMLResponse)
-def index(request: Request, q: str = "", person: Person = Depends(person_of)) -> HTMLResponse:
+def index(request: Request, q: str = "", person: Person = Depends(person_of)) -> Response:
+    if settings.has_screens_end():
+        return RedirectResponse("/recherche" + (f"?{urllib.parse.urlencode({'q': q})}" if q else ""), status_code=303, headers=HEADERS)
     with request.app.state.pool.connection() as conn:
         rows = conn.execute(
             f"""{LIVE} WHERE NOT deleted AND kind = ANY(%s)
                 ORDER BY group_name = '_', group_name, kind, name_key""", (list(WRITABLE),)).fetchall()
+        colors = {row["name"]: row["color"] for row in conn.execute("SELECT name, color FROM projects WHERE color IS NOT NULL")}
         query = q[:200].strip()
         if not query:
-            return respond(ui.index(person, rows, ""))
+            return respond(ui.index(person, rows, "", colors=colors))
         found = history.still_open(conn, query, FOUND + 1)
         rests = ui_demands.rests([one for group in team(conn)["groups"] for one in group["roles"]])
     tasks = ui_tasks.found(threads.placed(found[:FOUND]), query, len(found) > FOUND, rests)
-    return respond(ui.index(person, rows, query, tasks, ui_tasks.STYLE))
+    return respond(ui.index(person, rows, query, tasks, ui_tasks.STYLE, colors))
 
 
 def text_view(request: Request, person: Person, text: Text, body: str | None = None, version: int | None = None,

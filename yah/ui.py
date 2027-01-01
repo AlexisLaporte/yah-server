@@ -21,14 +21,19 @@ CSS = """
   --primary: #101011; --on: #ffffff; --run: #1f6dba; --review: #8a6209; --review-dot: #f0b41e;
   --idle: #6a6a63; --idle-dot: #a3a39c; --fail: #c43708; --fail-dot: #d63d0a; --ok: #8aa620;
   --good: #1e7a3a; --good-bg: #e6f4ea; --bad-bg: #fbe9e7;
+  --g-turquoise: #00757d; --g-violet: #7a35d6; --g-rose: #c2256e; --g-sable: #7d5a45; --g-olive: #5c6b00;
+  --g-bleu: #2456d6; --g-vert: #1f7a34; --g-orange: #a34e00; --g-rouge: #b3261e;
   --font: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 @media (prefers-color-scheme: dark) { :root {
   --desk: #080707; --card: #252528; --hair: #262628; --bd: #303032; --ink: #e3e3e3; --mute: #a1a1a2;
   --primary: #f2f2ef; --on: #141210; --run: #63aaf0; --review: #f0b41e; --review-dot: #f0b41e;
   --idle: #9c9c94; --idle-dot: #6f6f68; --fail: #f2724a; --fail-dot: #f2724a; --ok: #9ec95f;
-  --good: #7bd88f; --good-bg: #17301f; --bad-bg: #3a1d1b; } }
+  --good: #7bd88f; --good-bg: #17301f; --bad-bg: #3a1d1b;
+  --g-turquoise: #00d7af; --g-violet: #af87ff; --g-rose: #ff87af; --g-sable: #d7af87; --g-olive: #d7d75f;
+  --g-bleu: #5f87ff; --g-vert: #87d787; --g-orange: #ff8700; --g-rouge: #ff5f5f; } }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; font: 14px/1.5 var(--font); color: var(--ink); background: var(--desk); }
 a { color: var(--primary); text-decoration: none; } a:hover { text-decoration: underline; }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
@@ -44,7 +49,7 @@ code { font-family: var(--mono); font-size: 12px; }
   font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
 .search { flex: 1; display: flex; justify-content: center; min-width: 200px; margin: 0 16px; }
 .search input { width: 100%; max-width: 420px; height: 36px; padding: 0 14px; border: 1px solid var(--bd); border-radius: 999px; background: var(--desk); }
-.me { font-size: 13px; color: var(--mute); }
+.me { display: inline-flex; align-items: center; min-height: 40px; padding: 0 4px; font-size: 13px; color: var(--mute); }
 main { max-width: 1240px; margin: 0 auto; padding: 28px 24px 56px; display: flex; flex-direction: column; gap: 32px; }
 main.narrow { max-width: 760px; }
 h1 { margin: 0; font-size: 28px; line-height: 1.15; letter-spacing: -.03em; font-weight: 700; }
@@ -98,12 +103,25 @@ details > summary::-webkit-details-marker { display: none; }
 .history li { display: flex; gap: 10px; padding: 8px 0; border-top: 1px solid var(--hair); }
 .history .current { font-weight: 600; }
 mark { background: color-mix(in srgb, var(--review-dot) 35%, transparent); color: inherit; border-radius: 3px; }
+@media (max-width: 1023px) {
+  body { padding-bottom: calc(56px + env(safe-area-inset-bottom)); } .bar > .search { margin: 0 8px; min-width: 0; }
+  .nav.pages { position: fixed; inset: auto 0 0; z-index: 5; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 0; white-space: nowrap; background: var(--desk); border-top: 1px solid var(--bd); padding-bottom: env(safe-area-inset-bottom); }
+  .nav.pages a { justify-content: center; height: 54px; padding: 0; border-radius: 0; background: none; } .bar:not(:has(.search)) { justify-content: space-between; } }
 @media (max-width: 640px) {
-  .bar { padding: 10px 12px; } .brand { padding-right: 4px; } .nav { gap: 0; } .nav a { padding: 0 8px; } .search { order: 9; flex-basis: 100%; margin: 8px 0 0; } .me { display: none; }
+  .bar { padding: 10px 12px; } .brand { padding-right: 4px; } .nav { gap: 0; } .nav a { padding: 0 8px; }
   main { padding: 20px 16px 32px; gap: 24px; } h1 { font-size: 24px; } }
+.prose { display: grid; gap: 12px; min-width: 0; overflow-wrap: anywhere; } .prose p, .prose blockquote { margin: 0; white-space: pre-line; } .prose h3 { margin: 6px 0 0; font-size: 15px; font-weight: 700; }
+.prose ul { margin: 0; padding-left: 20px; display: grid; gap: 6px; } .prose li { white-space: pre-line; } .prose li.deep { margin-left: 20px; } .prose li.num { list-style: none; }
+.prose blockquote { border-left: 2px solid var(--bd); padding-left: 12px; color: var(--mute); } .prose code { font-family: ui-monospace, monospace; font-size: .92em; } .prose pre { margin: 0; overflow-x: auto; background: var(--card); border-radius: 10px; padding: 12px; font-size: 13px; }
 """
 
-PAGES = (("a-faire", "À faire", "/a-faire"), ("equipe", "Équipe", "/equipe"), ("taches", "Tâches", "/taches"), ("historique", "Historique", "/historique"), ("boite", "Boîte", "/boite"))
+# Le menu, le même partout (site/src/components/Shell.tsx a le sien, à l'identique).
+PAGES = (("a-faire", "Pour moi", "/a-faire"), ("equipe", "Groupes", "/equipe"), ("historique", "Activité", "/historique"))
+# Les pages rangées sous l'une des trois.
+UNDER = {"boite": "a-faire", "taches": "equipe"}
+# Avec les nouveaux écrans (settings.has_screens), quatre lieux ; « Groupes » garde la marque des pages d'un groupe.
+PLACES = (("a-faire", "Pour moi", "/a-faire"), ("agents", "Agents", "/equipe"), ("taches", "Tâches", "/taches"), ("equipe", "Groupes", "/groupe"))
+UNDER_PLACES = {"boite": "a-faire", "historique": "taches"}
 
 
 def esc(value: object) -> str:
@@ -195,51 +213,67 @@ def label(kind: str, name: str) -> str:
     return name if kind == "role" else KIND_LABELS.get(kind, kind)
 
 
+def tinted(color: str | None) -> str:
+    """L'attribut qui donne au nom d'un groupe sa couleur (projects.COLORS) ; rien s'il n'en a pas."""
+    return f' style="color: var(--g-{esc(color)})"' if color else ""
+
+
 def group_label(group: str | None) -> str:
-    return "Rôles transverses" if group == "_" else "Sans projet" if group is None else group
+    return "Agents transverses" if group == "_" else "Sans groupe" if group is None else group
 
 
 def note(kind: str, text: str) -> str:
     return f'<p class="note {kind}" role="status">{esc(text)}</p>'
 
 
+def bar(current: str, name: str, waiting: int = 0, search: str = '<span style="flex: 1"></span>', account: str = "/compte") -> str:
+    """L'en-tête de toutes les pages : le menu, en bas de l'écran sur un téléphone, et le nom de la personne, qui mène à son compte."""
+    pages, under = (PLACES, UNDER_PLACES) if settings.has_screens() else (PAGES, UNDER)
+    links = "".join(
+        f'<a href="{href}"{" aria-current=\"page\"" if page == under.get(current, current) else ""}>{said}'
+        f'{f"<span class=\"count\">{waiting}</span>" if page == "a-faire" and waiting else ""}</a>'
+        for page, said, href in pages)
+    return (f'<header class="bar"><a class="brand" href="/a-faire">yah</a><nav class="nav pages" aria-label="Pages">{links}</nav>'
+            f'{search}<a class="me" href="{account}">{esc(name)}</a></header>')
+
+
+def guest_bar(name: str) -> str:
+    """L'en-tête d'une personne sans espace à elle : ses groupes et son compte, rien d'autre ne lui est ouvert."""
+    return f'<header class="bar"><a class="brand" href="/groupes">yah</a><span style="flex: 1"></span><a class="me" href="/compte">{esc(name)}</a></header>'
+
+
 def shell(title: str, person, body: str, current: str, query: str = "", narrow: bool = False, style: str = "",
           head: str = "", searches: bool = True) -> str:
-    """person : son nom (`name`) et le nombre de messages qui l'attendent (`waiting`) ; style : le CSS
+    """person : son nom (`name`), le nombre de réponses qu'on attend d'elle (`waiting`) et si elle a une page de compte (`has_account`) ; style : le CSS
     propre à la page, ajouté au commun ; head : ses balises d'en-tête ; searches : faux pour une page qui a
     sa propre recherche."""
-    nav = "".join(
-        f'<a href="{href}"{" aria-current=\"page\"" if page == current else ""}>{name}'
-        f'{f"<span class=\"count\">{person.waiting}</span>" if page == "boite" and person.waiting else ""}</a>'
-        for page, name, href in PAGES)
     search = ('<form class="search" method="get" action="/edit" role="search"><input type="search" name="q" '
-              f'value="{esc(query)}" placeholder="Une tâche (714), un rôle, un mot…" aria-label="Chercher"></form>'
+              f'value="{esc(query)}" placeholder="Une tâche (714), un agent, un mot…" aria-label="Chercher"></form>'
               if searches else '<span style="flex: 1"></span>')
     return f"""<!doctype html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(title)}</title><link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
 <meta name="theme-color" content="#101011"><link rel="icon" href="/icon-192.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <script src="/push.js" defer></script>{head}<style>{CSS}{style}</style></head><body>
-<header class="bar"><a class="brand" href="/equipe">yah</a><nav class="nav" aria-label="Pages">{nav}</nav>
-{search}<span class="me">{esc(person.name)}</span></header>
+{bar(current, person.name, person.waiting, search, "/compte" if person.has_account else "/reglages")}
 <main{' class="narrow"' if narrow else ""}>{body}</main></body></html>"""
 
 
-def index(person, rows: list[dict], query: str, tasks: str = "", style: str = "") -> str:
+def index(person, rows: list[dict], query: str, tasks: str = "", style: str = "", colors: dict[str, str] | None = None) -> str:
     """Les textes en vigueur, par groupe ; filtrés par `query` (nom, groupe ou contenu). Pour une recherche, `tasks` : les
-    demandes trouvées, avec leur `style` (ui_tasks.found)."""
+    demandes trouvées, avec leur `style` (ui_tasks.found) ; `colors` : celles des groupes qui en ont une."""
     needle = query.strip().lower()
     groups: dict[str, dict[str, list[dict]]] = {}
     for row in rows:
         hay = f"{row['group_name']} {row['name']} {row['body']}".lower()
         if needle and needle not in hay:
             continue
-        section = "Rôles" if row["kind"] == "role" else "Groupe"
+        section = "Agents" if row["kind"] == "role" else "Groupe"
         groups.setdefault(row["group_name"], {}).setdefault(section, []).append(row)
     blocks = []
     for group, sections in groups.items():
         parts = []
-        for section in ("Groupe", "Rôles"):
+        for section in ("Groupe", "Agents"):
             items = "".join(
                 f'<li class="line"><a href="{esc(link(row["group_name"], row["kind"], row["name"]))}">'
                 f'{esc(label(row["kind"], row["name"]))}</a>'
@@ -248,12 +282,12 @@ def index(person, rows: list[dict], query: str, tasks: str = "", style: str = ""
             if items:
                 title = "" if section == "Groupe" else f'<h3 class="label muted" style="margin-top: 8px">{section}</h3>'
                 parts.append(f'{title}<ul class="items">{items}</ul>')
-        count = len(sections.get("Rôles", []))
-        blocks.append(f'<section><div class="head"><h2><a href="{esc(project_link(group))}">{esc(group_label(group))}</a></h2><span class="small muted">'
-                      f'{count} rôle{"s" if count > 1 else ""}</span></div>{"".join(parts)}</section>')
+        count = len(sections.get("Agents", []))
+        blocks.append(f'<section><div class="head"><h2><a href="{esc(project_link(group))}"{tinted((colors or {}).get(group))}>{esc(group_label(group))}</a></h2><span class="small muted">'
+                      f'{count} agent{"s" if count > 1 else ""}</span></div>{"".join(parts)}</section>')
     total = sum(len(items) for sections in groups.values() for items in sections.values())
     lead = (f'{total} texte{"s" if total > 1 else ""} pour « {esc(query)} »' if needle
-            else f"{total} textes en vigueur, dans {len(groups)} projets")
+            else f"{total} textes en vigueur, dans {len(groups)} groupes")
     listed = f'<div class="texts">{"".join(blocks)}</div>' if blocks else '<p class="muted">Aucun texte ne correspond.</p>'
     if needle:
         body = f'<h1>Recherche</h1>{tasks}<section><div class="head"><h2>Fiches et textes</h2><span class="small muted">{lead}</span></div>{listed}</section>'
@@ -266,7 +300,7 @@ def text_page(person, group: str, kind: str, name: str, shown: dict | None, hist
               body: str, version: int, note: str = "", readonly: bool = False) -> str:
     """Un texte : le formulaire (ou une ancienne version en lecture seule) et son historique."""
     title = label(kind, name)
-    heading = f"Fiche du rôle « {name} »" if kind == "role" else title
+    heading = f"Fiche de l'agent « {name} »" if kind == "role" else title
     meta = (f'version {shown["version"]} · {esc(author(shown))} · {esc(when(shown["at"]))}' if shown
             else "nouveau texte")
     if readonly:
@@ -289,9 +323,19 @@ def text_page(person, group: str, kind: str, name: str, shown: dict | None, hist
     side = (f'<aside><h2 class="label">Historique</h2><ul class="history">{versions}</ul></aside>' if history
             else '<aside><h2 class="label">Historique</h2><p class="small muted">Aucune version.</p></aside>')
     of_role = f' › <a href="{esc(role_link(name))}">{esc(name)}</a>' if kind == "role" else ""
-    tasks = f'<a style="font-weight: 600" href="{esc(role_link(name))}">Ses tâches, et lui écrire ›</a>' if kind == "role" else ""
-    page = (f'<nav class="crumbs" aria-label="Fil d\'Ariane"><a href="/equipe">Équipe</a> › '
+    tasks = f'<a style="font-weight: 600" href="/equipe/{urllib.parse.quote(name, safe="")}">Ses tâches, et lui écrire ›</a>' if kind == "role" else ""
+    page = (f'<nav class="crumbs" aria-label="Fil d\'Ariane"><a href="/equipe">Groupes</a> › '
             f'<a href="{esc(project_link(group))}">{esc(group_label(group))}</a>{of_role} › {"Fiche" if kind == "role" else esc(title)}</nav>'
             f'<div><h1>{esc(heading)}</h1><p class="lead small">{meta}</p>{tasks}</div>{note}'
             f'<div class="split"><div class="main">{editor}</div>{side}</div>')
     return shell(f"{title} · yah", person, page, "equipe")
+
+
+def missing_page(why: str) -> str:
+    """Rien à cette adresse ; `why` : ce qui y manque, si on le sait."""
+    return f"""<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="/icon-192.png">
+<title>Page introuvable · yah</title><meta name="theme-color" content="#101011"><style>{CSS}</style></head><body>
+<header class="bar"><a class="brand" href="/a-faire">yah</a></header>
+<main class="narrow"><h1>Cette page n'existe pas</h1><p class="lead">{esc(why[:1].upper() + why[1:]) + "." if why else "L'adresse est peut-être incomplète, ou ce qu'elle montrait a changé de place."}</p>
+<div class="actions"><a class="btn primary" href="/a-faire">Revenir à « Pour moi »</a></div></main></body></html>"""

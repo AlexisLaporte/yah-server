@@ -4,6 +4,219 @@
  */
 
 export interface paths {
+    "/api/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create */
+        post: operations["create_api_agents_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agents/choices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Choices
+         * @description Les groupes et les équipes où ranger un agent.
+         */
+        get: operations["choices_api_agents_choices_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agents/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One */
+        get: operations["one_api_agents__name__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agents/{name}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Archive */
+        post: operations["archive_api_agents__name__archive_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agents/{name}/card": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Write */
+        post: operations["write_api_agents__name__card_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agents/{name}/card/{version}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Old Card */
+        get: operations["old_card_api_agents__name__card__version__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agents/{name}/long-name": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Entitle */
+        post: operations["entitle_api_agents__name__long_name_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agents/{name}/name": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rename */
+        post: operations["rename_api_agents__name__name_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agents/{name}/place": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Place
+         * @description Archivé, il est rouvert là.
+         */
+        post: operations["place_api_agents__name__place_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agents/{name}/private": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Hide
+         * @description Le montrer ouvre ce qu'il écrira à d'autres personnes : il faut avoir prouvé qui l'on est il y a peu.
+         */
+        post: operations["hide_api_agents__name__private_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agents/{name}/team": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Change Team */
+        post: operations["change_team_api_agents__name__team_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/archives": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Archives */
+        get: operations["archives_api_archives_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/demands/{number}/answer": {
         parameters: {
             query?: never;
@@ -24,6 +237,205 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/demands/{number}/done": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Finish
+         * @description « C'est fait », sans rien écrire.
+         */
+        post: operations["finish_api_demands__number__done_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/demands/{number}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume
+         * @description Elle relance l'agent qui porte cette tâche.
+         */
+        post: operations["resume_api_demands__number__resume_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/demands/{number}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo
+         * @description Elle revient sur son « C'est fait ».
+         */
+        post: operations["undo_api_demands__number__undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/flow": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Flow
+         * @description Ce qui circule entre les agents : des nombres, aucun texte.
+         */
+        get: operations["flow_api_flow_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create */
+        post: operations["create_api_groups_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/groups/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One */
+        get: operations["one_api_groups__name__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/groups/{name}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Archive */
+        post: operations["archive_api_groups__name__archive_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/groups/{name}/color": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Paint */
+        post: operations["paint_api_groups__name__color_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/groups/{name}/folder": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Move */
+        post: operations["move_api_groups__name__folder_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/groups/{name}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reopen */
+        post: operations["reopen_api_groups__name__reopen_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/groups/{name}/text/{kind}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Write */
+        post: operations["write_api_groups__name__text__kind__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/live": {
         parameters: {
             query?: never;
@@ -35,6 +447,63 @@ export interface paths {
         get: operations["changes_api_live_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every Model */
+        get: operations["every_model_api_models_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/news/earlier": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Earlier
+         * @description Les messages qu'elle a déjà lus.
+         */
+        get: operations["earlier_api_news_earlier_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/news/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read News
+         * @description « Tout marquer lu » : ce que la page montrait.
+         */
+        post: operations["read_news_api_news_read_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -89,6 +558,384 @@ export interface paths {
          * @description Ce qu'elle écrit à un rôle est une demande de plus : sa première ligne en est le sujet.
          */
         post: operations["write_to_role_api_roles__role__messages_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/roles/{role}/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open Role
+         * @description Elle demande à sa machine d'ouvrir ce rôle, sans rien lui écrire.
+         */
+        post: operations["open_role_api_roles__role__open_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Find */
+        get: operations["find_api_search_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Settings Of */
+        get: operations["settings_of_api_settings_get"];
+        put?: never;
+        /** Change */
+        post: operations["change_api_settings_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pause */
+        post: operations["pause_api_settings_pause_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Listed
+         * @description `open` : ce que portent les agents ; `mine` : ce qu'elle porte ; `closed` : ce qui est fini, par pages (`after`, `limit`). `role` : celles qu'il porte, ou, finies,
+         *     où il a pris part. Finies seulement : `status`, `family` (entre agents, avec elle, ou ce qu'un agent s'est donné), et `infos`, pour y mêler les infos.
+         */
+        get: operations["listed_api_tasks_get"];
+        put?: never;
+        /** Create */
+        post: operations["create_api_tasks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tasks/{number}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One */
+        get: operations["one_api_tasks__number__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tasks/{number}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Answer */
+        post: operations["answer_api_tasks__number__answer_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tasks/{number}/assign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Assign */
+        post: operations["assign_api_tasks__number__assign_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tasks/{number}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Close */
+        post: operations["close_api_tasks__number__close_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tasks/{number}/delegate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delegate
+         * @description Confiée à un agent, elle en répond toujours : il la fait, la clôt, et lui rend le tour s'il a besoin d'elle.
+         */
+        post: operations["delegate_api_tasks__number__delegate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tasks/{number}/done": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Done */
+        post: operations["done_api_tasks__number__done_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tasks/{number}/hand-over": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Hand Over
+         * @description « Non, fais-le toi » : l'agent qui la lui confiait la porte seul.
+         */
+        post: operations["hand_over_api_tasks__number__hand_over_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tasks/{number}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Message
+         * @description Un mot de plus : elle reste ouverte.
+         */
+        post: operations["message_api_tasks__number__messages_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tasks/{number}/put-off": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Put Off
+         * @description Vue, et rien à faire avant ce jour : elle ne l'attend plus, et revient ce matin-là.
+         */
+        post: operations["put_off_api_tasks__number__put_off_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tasks/{number}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Read */
+        post: operations["read_api_tasks__number__read_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tasks/{number}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reopen */
+        post: operations["reopen_api_tasks__number__reopen_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tasks/{number}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resume */
+        post: operations["resume_api_tasks__number__resume_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tasks/{number}/star": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Star */
+        post: operations["star_api_tasks__number__star_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tasks/{number}/steps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Step */
+        post: operations["add_step_api_tasks__number__steps_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tasks/{number}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Undo */
+        post: operations["undo_api_tasks__number__undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tasks/{number}/when": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** When */
+        post: operations["when_api_tasks__number__when_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -253,6 +1100,40 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** Agent */
+        Agent: {
+            /** Archiveblocked */
+            archiveBlocked: string | null;
+            /** Can */
+            can: ("write" | "name" | "longName" | "place" | "team" | "private" | "archive" | "reopen")[];
+            card: components["schemas"]["Card"] | null;
+            /** Citing */
+            citing: components["schemas"]["Citing"][];
+            /** Formernames */
+            formerNames: string[];
+            /** Group */
+            group: string;
+            /** Helps */
+            helps: string | null;
+            /** Isactive */
+            isActive: boolean;
+            /** Isprivate */
+            isPrivate: boolean;
+            /** Leads */
+            leads: string | null;
+            /** Longname */
+            longName: string | null;
+            /** Manager */
+            manager: string | null;
+            /** Name */
+            name: string;
+            /** Team */
+            team: string | null;
+            /** Version */
+            version: number;
+            /** Versions */
+            versions: components["schemas"]["Version"][];
+        };
         /**
          * Answer
          * @description Une des réponses proposées, ou un texte. `upTo` : le dernier message que la page montrait.
@@ -266,34 +1147,167 @@ export interface components {
             upTo: number;
         };
         /**
-         * Asked
-         * @description Une question d'une session, qui attend sa réponse dans la boîte.
+         * Answered
+         * @description Une des réponses proposées, par son rang, ou un texte, ou les deux.
          */
-        Asked: {
-            /** Id */
-            id: number;
-            /** Role */
-            role: string | null;
-            /** Subject */
-            subject: string;
+        Answered: {
+            /** Choice */
+            choice?: number | null;
+            /** Text */
+            text?: string | null;
+            /** Upto */
+            upTo: number;
         };
         /**
-         * Awaiting
-         * @description Ce qui attend la personne : une demande à laquelle répondre, ou un fil qu'elle n'a pas lu.
+         * ArchivedAgent
+         * @description Archivé seul, dans un groupe encore actif.
          */
-        Awaiting: {
+        ArchivedAgent: {
             /** At */
             at: number;
-            /** Author */
-            author: string | null;
+            /** By */
+            by: string;
+            /** Group */
+            group: string;
+            /** Longname */
+            longName: string | null;
+            /** Name */
+            name: string;
+        };
+        /** ArchivedGroup */
+        ArchivedGroup: {
+            /** Agents */
+            agents: number;
+            /** At */
+            at: number;
+            /** By */
+            by: string;
+            /** Name */
+            name: string;
+            /** Version */
+            version: number;
+        };
+        /** ArchivedRole */
+        ArchivedRole: {
+            /** Istogether */
+            isTogether: boolean;
+            /** Name */
+            name: string;
+        };
+        /** Archives */
+        Archives: {
+            /** Agents */
+            agents: components["schemas"]["ArchivedAgent"][];
+            /** Groups */
+            groups: components["schemas"]["ArchivedGroup"][];
+        };
+        /**
+         * Asked
+         * @description Ce qu'un agent lui demande : une question, avec ses réponses (`options`), ou une tâche à faire. À deux, c'est toujours une tâche, même quand
+         *     l'agent propose des réponses.
+         */
+        Asked: {
             /** Blocking */
             blocking: boolean;
+            /** Canhandover */
+            canHandOver: boolean;
+            /** Due */
+            due: string | null;
+            /** Group */
+            group: string | null;
             /** Id */
             id: number;
-            /** Isasked */
-            isAsked: boolean;
+            /** Ishuman */
+            isHuman: boolean;
+            /** Isown */
+            isOwn: boolean;
+            /** Isshared */
+            isShared: boolean;
+            /** Isurgent */
+            isUrgent: boolean;
+            /** Options */
+            options: string[];
+            /** Role */
+            role: string | null;
+            /** Since */
+            since: number;
             /** Subject */
             subject: string;
+            /** Text */
+            text: string;
+            /** Unseen */
+            unseen: number;
+            /** Upto */
+            upTo: number;
+        };
+        /** Assigned */
+        Assigned: {
+            /** Role */
+            role: string;
+            /** Text */
+            text?: string | null;
+            /** Version */
+            version: number;
+        };
+        /**
+         * AtScreen
+         * @description Une question ouverte à l'écran d'un agent : elle s'y répond.
+         */
+        AtScreen: {
+            /** Group */
+            group: string | null;
+            /** Role */
+            role: string;
+            /** Since */
+            since: number;
+        };
+        /** Card */
+        Card: {
+            /** At */
+            at: number;
+            /** By */
+            by: string;
+            /** Text */
+            text: string;
+            /** Version */
+            version: number;
+        };
+        /**
+         * CardText
+         * @description Le texte est gardé tel quel.
+         */
+        CardText: {
+            /** Text */
+            text: string;
+            /** Version */
+            version: number;
+        };
+        /**
+         * Choices
+         * @description Où ranger un agent.
+         */
+        Choices: {
+            /** Groups */
+            groups: string[];
+            /** Teams */
+            teams: components["schemas"]["NamedTeam"][];
+        };
+        /**
+         * Citing
+         * @description Un texte qui cite encore un ancien nom de cet agent.
+         */
+        Citing: {
+            /** Cited */
+            cited: string[];
+            /** Group */
+            group: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "brief" | "chantier" | "role";
+            /** Name */
+            name: string;
         };
         /** Closing */
         Closing: {
@@ -307,6 +1321,8 @@ export interface components {
         };
         /** Counts */
         Counts: {
+            /** Infos */
+            infos: number;
             /** Later */
             later: number;
             /** News */
@@ -316,21 +1332,179 @@ export interface components {
             /** Waiting */
             waiting: number;
         };
+        /** Delegated */
+        Delegated: {
+            /** Role */
+            role: string;
+            /** Text */
+            text?: string | null;
+            /** Upto */
+            upTo: number;
+        };
+        /**
+         * Device
+         * @description Un appareil inscrit aux notifications de cette organisation.
+         */
+        Device: {
+            /** Id */
+            id: string;
+            /** Isrefused */
+            isRefused: boolean;
+            /** Label */
+            label: string | null;
+            /** Lastsentat */
+            lastSentAt: number | null;
+            /** Since */
+            since: number;
+        };
         /** Due */
         Due: {
             /** Due */
             due: string | null;
+        };
+        /**
+         * Exchange
+         * @description Des messages de l'un à l'autre, dans ce sens. None : la personne.
+         */
+        Exchange: {
+            /** Messages */
+            messages: number;
+            /** Sender */
+            sender: string | null;
+            /** To */
+            to: string | null;
+        };
+        /** Finished */
+        Finished: {
+            /** Text */
+            text?: string | null;
+            /** Upto */
+            upTo: number;
+        };
+        /** Flow */
+        Flow: {
+            /** Days */
+            days: number;
+            /** Exchanges */
+            exchanges: components["schemas"]["Exchange"][];
+            /** Loads */
+            loads: components["schemas"]["Load"][];
+        };
+        /**
+         * Foldered
+         * @description Sans dossier : None.
+         */
+        Foldered: {
+            /** Folder */
+            folder: string | null;
+            /** Version */
+            version: number;
+        };
+        /** Found */
+        Found: {
+            /** Agents */
+            agents: components["schemas"]["FoundAgent"][];
+            /** Closed */
+            closed: components["schemas"]["TaskSummary"][];
+            /** Groups */
+            groups: string[];
+            /** Hasmoreclosed */
+            hasMoreClosed: boolean;
+            /** Hasmoreopen */
+            hasMoreOpen: boolean;
+            /** Open */
+            open: components["schemas"]["TaskSummary"][];
+            /** Texts */
+            texts: components["schemas"]["FoundText"][];
+        };
+        /** FoundAgent */
+        FoundAgent: {
+            /** Group */
+            group: string;
+            /** Isactive */
+            isActive: boolean;
+            /** Longname */
+            longName: string | null;
+            /** Name */
+            name: string;
+        };
+        /** FoundText */
+        FoundText: {
+            /** Excerpt */
+            excerpt: string | null;
+            /** Group */
+            group: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "brief" | "chantier" | "role";
+            /** Name */
+            name: string;
+        };
+        /** Group */
+        Group: {
+            archive: components["schemas"]["Leaving"] | null;
+            /** Archiveblocked */
+            archiveBlocked: string | null;
+            /** Archivedroles */
+            archivedRoles: components["schemas"]["ArchivedRole"][];
+            brief: components["schemas"]["Card"] | null;
+            /** Can */
+            can: ("write" | "color" | "folder" | "task" | "archive" | "reopen")[];
+            /** Color */
+            color: string | null;
+            /** Colors */
+            colors: string[];
+            current: components["schemas"]["Card"] | null;
+            /** Folder */
+            folder: string | null;
+            /** Isactive */
+            isActive: boolean;
+            /** Name */
+            name: string;
+            /** People */
+            people: components["schemas"]["Reading-Output"][];
+            /** Version */
+            version: number;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
-        /** Known */
-        Known: {
-            rules: components["schemas"]["Rules"];
-            /** Version */
-            version: number;
+        /** Hidden */
+        Hidden: {
+            /** Isprivate */
+            isPrivate: boolean;
+        };
+        /**
+         * Leaving
+         * @description Ce qu'archiver le groupe ferait ; `stamp` se rend avec l'accord, qui ne vaut que pour ce qui était montré.
+         */
+        Leaving: {
+            /** Roles */
+            roles: string[];
+            /** Stamp */
+            stamp: string;
+            /** Tasks */
+            tasks: number;
+        };
+        /**
+         * Led
+         * @description L'équipe qu'il dirige : son nom, son chef ; ce qui manque ne change pas.
+         */
+        Led: {
+            /**
+             * Lead
+             * @default
+             */
+            lead: string;
+            /**
+             * Name
+             * @default
+             */
+            name: string;
         };
         /**
          * Listed
@@ -356,6 +1530,18 @@ export interface components {
             urgency: "high" | "medium" | "low";
             whole: components["schemas"]["Whole"] | null;
         };
+        /**
+         * Load
+         * @description Un agent : ses tâches ouvertes aujourd'hui, et celles qu'il a finies dans la période.
+         */
+        Load: {
+            /** Done */
+            done: number;
+            /** Name */
+            name: string;
+            /** Open */
+            open: number;
+        };
         /** Machine */
         Machine: {
             /** Ismute */
@@ -369,10 +1555,30 @@ export interface components {
             /** Publishedat */
             publishedAt: number;
         };
-        /** Message */
-        Message: {
-            /** Text */
-            text: string;
+        /** Model */
+        Model: {
+            /** Body */
+            body: string;
+            /** Line */
+            line: string;
+            /** Name */
+            name: string;
+        };
+        /** Named */
+        Named: {
+            /** Name */
+            name: string;
+            /** Version */
+            version: number;
+        };
+        /** NamedTeam */
+        NamedTeam: {
+            /** Group */
+            group: string;
+            /** Lead */
+            lead: string;
+            /** Name */
+            name: string;
         };
         /** New */
         New: {
@@ -385,12 +1591,138 @@ export interface components {
             /** To */
             to: string;
         };
+        /**
+         * NewAgent
+         * @description `group` : « _ » pour un rôle transverse. `under` : l'agent sous qui le placer, même s'il ne dirige encore personne ; sinon `team`.
+         */
+        NewAgent: {
+            /** Group */
+            group: string;
+            /** Name */
+            name: string;
+            /** Team */
+            team?: string | null;
+            /** Under */
+            under?: string | null;
+        };
+        /** NewGroup */
+        NewGroup: {
+            /** Folder */
+            folder?: string | null;
+            /** Name */
+            name: string;
+        };
+        /** NewRules */
+        NewRules: {
+            rules: components["schemas"]["Rules"];
+            /** Version */
+            version: number;
+        };
+        /** NewStep */
+        NewStep: {
+            /** Role */
+            role: string;
+            /** Subject */
+            subject: string;
+            /** Text */
+            text?: string | null;
+        };
+        /**
+         * NewTask
+         * @description À un agent (`role`), à une personne de `group` (`human`), ou aux deux : l'agent commence alors, et la personne la clôt.
+         */
+        NewTask: {
+            /** Group */
+            group?: string | null;
+            /** Human */
+            human?: string | null;
+            /** Role */
+            role?: string | null;
+            /** Subject */
+            subject: string;
+            /** Text */
+            text?: string | null;
+        };
+        /**
+         * Opened
+         * @description Une personne extérieure au groupe, qui lit cette tâche et rien d'autre (alone.py).
+         */
+        Opened: {
+            /** Account */
+            account: number;
+            /** Name */
+            name: string;
+        };
+        /**
+         * Opening
+         * @description La dernière ouverture demandée d'ici : demandée, prise par la machine, restée sans suite, trop tard, ou refusée (`why`).
+         */
+        Opening: {
+            /** At */
+            at: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "asked" | "starting" | "silent" | "expired" | "refused";
+            /** Why */
+            why: ("held" | "left" | "sessions" | "memory" | "account" | "folder" | "conversation" | "failed") | null;
+        };
         /** Other */
         Other: {
             /** Key */
             key: string;
             /** Name */
             name: string;
+        };
+        /** Painted */
+        Painted: {
+            /** Color */
+            color: string | null;
+        };
+        /**
+         * Passed
+         * @description Un fil où il n'a rien à faire maintenant : une nouvelle, ce qu'il attend, ou ce qui est fini. `who` : l'autre.
+         */
+        Passed: {
+            /** At */
+            at: number;
+            /** Id */
+            id: number;
+            /** Said */
+            said: string | null;
+            /** Subject */
+            subject: string;
+            /** Who */
+            who: string | null;
+        };
+        /** Paused */
+        Paused: {
+            /** By */
+            by: string;
+            /** Since */
+            since: number;
+        };
+        /** Pausing */
+        Pausing: {
+            /** On */
+            on: boolean;
+        };
+        /**
+         * Placed
+         * @description `under`, comme à la création : l'agent sous qui le placer ; sinon `team`.
+         */
+        Placed: {
+            /** Group */
+            group: string;
+            /** Helps */
+            helps: string | null;
+            /** Team */
+            team: string | null;
+            /** Under */
+            under?: string | null;
+            /** Version */
+            version: number;
         };
         /** Priority */
         Priority: {
@@ -405,12 +1737,45 @@ export interface components {
         };
         /** Project */
         Project: {
+            /** About */
+            about: string;
+            /** Color */
+            color: string | null;
             /** Name */
             name: string;
             /** Roles */
             roles: components["schemas"]["Role"][];
+            /** Stopped */
+            stopped: number;
+            /** Tasks */
+            tasks: number;
             /** Title */
             title: string;
+        };
+        /** PutOff */
+        "PutOff-Input": {
+            /** Until */
+            until: string | null;
+            /** Upto */
+            upTo: number;
+        };
+        /**
+         * PutOff
+         * @description Ce qu'elle porte et qui a son jour : rangé jusque-là.
+         */
+        "PutOff-Output": {
+            /** Due */
+            due: string | null;
+            /** Group */
+            group: string | null;
+            /** Id */
+            id: number;
+            /** Returnson */
+            returnsOn: string;
+            /** Role */
+            role: string | null;
+            /** Subject */
+            subject: string;
         };
         /**
          * Question
@@ -430,10 +1795,35 @@ export interface components {
             /** Upto */
             upTo: number;
         };
-        /** Reading */
-        Reading: {
+        /** ReadTo */
+        ReadTo: {
             /** Upto */
             upTo: number;
+        };
+        /** Reading */
+        "Reading-Input": {
+            /** Upto */
+            upTo: number;
+        };
+        /**
+         * Reading
+         * @description Une autre personne qui lit ce groupe : ses textes, et ce qui s'y écrit depuis son entrée.
+         */
+        "Reading-Output": {
+            /** Name */
+            name: string;
+            /** Place */
+            place: string;
+        };
+        /** Reopened */
+        Reopened: {
+            /**
+             * Roles
+             * @default []
+             */
+            roles: string[];
+            /** Version */
+            version: number;
         };
         /** Role */
         Role: {
@@ -441,22 +1831,34 @@ export interface components {
             asks: number;
             /** Blocking */
             blocking: number;
+            /** Canopen */
+            canOpen: boolean;
+            /** Cannotopen */
+            cannotOpen: string | null;
             counts: components["schemas"]["Counts"];
             current: components["schemas"]["Task"] | null;
+            /** Helps */
+            helps: string | null;
             /** Isknown */
             isKnown: boolean;
+            /** Leads */
+            leads: string | null;
+            /** Longname */
+            longName: string | null;
             /** Machine */
             machine: string | null;
             /** Manager */
             manager: string | null;
             /** Name */
             name: string;
+            opening: components["schemas"]["Opening"] | null;
             /** Restingsince */
             restingSince: number | null;
             /** Sessions */
             sessions: components["schemas"]["Session"][];
             /** Since */
             since: number | null;
+            startup: components["schemas"]["Startup"] | null;
             /**
              * State
              * @enum {string}
@@ -467,8 +1869,12 @@ export interface components {
         };
         /** RolePage */
         RolePage: {
+            /** Closed */
+            closed: components["schemas"]["Passed"][];
             /** Later */
             later: components["schemas"]["Listed"][];
+            /** News */
+            news: components["schemas"]["Passed"][];
             /** Now */
             now: components["schemas"]["Listed"][];
             /** Project */
@@ -476,6 +1882,19 @@ export interface components {
             /** Questions */
             questions: components["schemas"]["Question"][];
             role: components["schemas"]["Role"];
+            /** Stopped */
+            stopped: components["schemas"]["Stopped"][];
+            /** Waiting */
+            waiting: components["schemas"]["Passed"][];
+        };
+        /** RuleChange */
+        RuleChange: {
+            /** After */
+            after: boolean | number | string;
+            /** Before */
+            before: boolean | number | string;
+            /** Rule */
+            rule: string;
         };
         /**
          * Rules
@@ -497,6 +1916,11 @@ export interface components {
              * @default 3
              */
             noticeDays: number;
+            /**
+             * Nudges
+             * @default false
+             */
+            nudges: boolean;
             /**
              * P1Reached
              * @default high
@@ -547,12 +1971,25 @@ export interface components {
              */
             screenMinutes: number;
         };
+        /** RulesVersion */
+        RulesVersion: {
+            /** At */
+            at: number;
+            /** By */
+            by: string;
+            /** Changes */
+            changes: components["schemas"]["RuleChange"][];
+            /** Version */
+            version: number;
+        };
         /** Said */
         Said: {
             /** At */
             at: number;
             /** Author */
             author: string;
+            /** Byassistant */
+            byAssistant: boolean;
             /** Id */
             id: number;
             /**
@@ -562,6 +1999,11 @@ export interface components {
             kind: "message" | "date" | "envoyee" | "prise" | "faite" | "abandonnee" | "rouverte";
             /** Text */
             text: string | null;
+        };
+        /** Seen */
+        Seen: {
+            /** Upto */
+            upTo: number;
         };
         /** Sending */
         Sending: {
@@ -590,6 +2032,39 @@ export interface components {
              */
             state: "waiting" | "working" | "idle" | "closed";
         };
+        /** Settings */
+        Settings: {
+            /** Devices */
+            devices: components["schemas"]["Device"][];
+            /** History */
+            history: components["schemas"]["RulesVersion"][];
+            paused: components["schemas"]["Paused"] | null;
+            /** Pushkey */
+            pushKey: string | null;
+            rules: components["schemas"]["Rules"];
+            /** Version */
+            version: number;
+        };
+        /** Starred */
+        Starred: {
+            /** On */
+            on: boolean;
+        };
+        /**
+         * Startup
+         * @description Sa session est arrêtée au démarrage par une question de Claude Code : approuver ce dossier, ou une autre à son écran. Il y répond sur cette machine.
+         */
+        Startup: {
+            /** Folder */
+            folder: string | null;
+            /** Machine */
+            machine: string;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "trust" | "screen";
+        };
         /** Step */
         Step: {
             /** Id */
@@ -605,6 +2080,26 @@ export interface components {
              * @enum {string}
              */
             tone: "done" | "dropped" | "working" | "waiting" | "idle";
+        };
+        /**
+         * Stopped
+         * @description La tâche en cours d'un agent qui n'y travaille plus, et que rien ne retient.
+         */
+        Stopped: {
+            /** Due */
+            due: string | null;
+            /** Group */
+            group: string | null;
+            /** Id */
+            id: number;
+            /** Isurgent */
+            isUrgent: boolean;
+            /** Role */
+            role: string;
+            /** Since */
+            since: number;
+            /** Subject */
+            subject: string;
         };
         /** Task */
         Task: {
@@ -624,6 +2119,119 @@ export interface components {
              */
             urgency: "high" | "medium" | "low";
         };
+        /** TaskMessage */
+        TaskMessage: {
+            /** At */
+            at: number;
+            /** Author */
+            author: string | null;
+            /** Gesture */
+            gesture: string;
+            /** Id */
+            id: number;
+            /** Text */
+            text: string | null;
+            /** To */
+            to: string[];
+        };
+        /** TaskPage */
+        TaskPage: {
+            /** Next */
+            next: string | null;
+            /** Tasks */
+            tasks: components["schemas"]["TaskSummary"][];
+        };
+        /** TaskStep */
+        TaskStep: {
+            /** Blocking */
+            blocking: boolean;
+            /** Id */
+            id: number;
+            /** Result */
+            result: string | null;
+            /** Role */
+            role: string;
+            /** Said */
+            said: string;
+            /** Subject */
+            subject: string;
+            /**
+             * Tone
+             * @enum {string}
+             */
+            tone: "done" | "dropped" | "working" | "waiting" | "idle";
+        };
+        /**
+         * TaskSummary
+         * @description Une tâche dans une liste.
+         */
+        TaskSummary: {
+            /** Assignee */
+            assignee: string | null;
+            /** At */
+            at: number;
+            /** Author */
+            author: string | null;
+            /** Blocking */
+            blocking: boolean;
+            /** Blocks */
+            blocks: number;
+            /** Can */
+            can: ("answer" | "message" | "done" | "handOver" | "putOff" | "undo" | "close" | "reopen" | "read" | "star" | "when" | "step" | "assign" | "delegate" | "resume" | "openTo")[];
+            /** Changedat */
+            changedAt: number;
+            /** Closedat */
+            closedAt: number | null;
+            /** Column */
+            column: ("now" | "dated" | "later") | null;
+            /** Delegate */
+            delegate: string | null;
+            /** Due */
+            due: string | null;
+            /** Excerpt */
+            excerpt: string | null;
+            /** Group */
+            group: string | null;
+            /** Id */
+            id: number;
+            /** Istyped */
+            isTyped: boolean;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "demande" | "info";
+            /** Owner */
+            owner: string | null;
+            /** Partner */
+            partner: string | null;
+            /** Priority */
+            priority: ("P1" | "P2" | "P3") | null;
+            /** Responsible */
+            responsible: string | null;
+            /** Result */
+            result: string | null;
+            /** Returnson */
+            returnsOn: string | null;
+            /** Starred */
+            starred: boolean;
+            /** Status */
+            status: ("ouverte" | "faite" | "abandonnee") | null;
+            /** Stepsclosed */
+            stepsClosed: number;
+            /** Stepstotal */
+            stepsTotal: number;
+            /** Subject */
+            subject: string;
+            /**
+             * Urgency
+             * @enum {string}
+             */
+            urgency: "high" | "medium" | "low";
+            /** Waitingfor */
+            waitingFor: string | null;
+            whole: components["schemas"]["Whole"] | null;
+        };
         /** Team */
         Team: {
             /** Alone */
@@ -631,7 +2239,12 @@ export interface components {
             /** Archivedprojects */
             archivedProjects: number;
             /** Awaiting */
-            awaiting: components["schemas"]["Awaiting"][];
+            awaiting: components["schemas"]["yah__site__Awaiting"][];
+            /**
+             * Hasaccount
+             * @default false
+             */
+            hasAccount: boolean;
             /** Machines */
             machines: components["schemas"]["Machine"][];
             /** Person */
@@ -642,11 +2255,44 @@ export interface components {
             projects: components["schemas"]["Project"][];
             /** Strays */
             strays: components["schemas"]["Role"][];
+            /**
+             * Waiting
+             * @default 0
+             */
+            waiting: number;
         };
         /** Text */
         Text: {
             /** Text */
             text: string;
+        };
+        /** Titled */
+        Titled: {
+            /** Longname */
+            longName: string;
+        };
+        /**
+         * ToRead
+         * @description Un message : ce qu'un agent lui dit (`info`), sa réponse ou son résultat sur ce qu'elle a demandé, ou la suite d'un échange où elle est.
+         */
+        ToRead: {
+            /** At */
+            at: number;
+            /** Id */
+            id: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "info" | "reply" | "result" | "other";
+            /** Returnson */
+            returnsOn: string | null;
+            /** Role */
+            role: string | null;
+            /** Subject */
+            subject: string;
+            /** Text */
+            text: string | null;
         };
         /** Todo */
         Todo: {
@@ -656,6 +2302,8 @@ export interface components {
             at: number;
             /** Author */
             author: string;
+            /** Byassistant */
+            byAssistant: boolean;
             /** Closedat */
             closedAt: number | null;
             /** Due */
@@ -680,8 +2328,12 @@ export interface components {
         };
         /** Todos */
         Todos: {
-            /** Asked */
-            asked: components["schemas"]["Asked"][];
+            awaiting: components["schemas"]["yah__awaiting__Awaiting"];
+            /**
+             * Hasprojects
+             * @default false
+             */
+            hasProjects: boolean;
             /** Isowner */
             isOwner: boolean;
             /** Me */
@@ -697,6 +2349,8 @@ export interface components {
             today: string;
             /** Todos */
             todos: components["schemas"]["Todo"][];
+            /** Waiting */
+            waiting: number;
         };
         /** ValidationError */
         ValidationError: {
@@ -711,6 +2365,37 @@ export interface components {
             /** Error Type */
             type: string;
         };
+        /** Version */
+        Version: {
+            /** At */
+            at: number;
+            /** By */
+            by: string;
+            /** Version */
+            version: number;
+        };
+        /**
+         * When
+         * @description Où elle est, et toutes ses dates : ce qui n'y est pas est retiré.
+         */
+        When: {
+            /** Due */
+            due?: string | null;
+            /** Priority */
+            priority?: ("P1" | "P2" | "P3") | null;
+            /**
+             * Reminders
+             * @default []
+             */
+            reminders: string[];
+            /** Version */
+            version: number;
+            /**
+             * When
+             * @enum {string}
+             */
+            when: "now" | "dated" | "later";
+        };
         /** Whole */
         Whole: {
             /** Id */
@@ -720,10 +2405,168 @@ export interface components {
             /** Subject */
             subject: string;
         };
+        /** WholeTask */
+        WholeTask: {
+            /** Assignee */
+            assignee: string | null;
+            /** At */
+            at: number;
+            /** Author */
+            author: string | null;
+            /** Blocking */
+            blocking: boolean;
+            /** Blocks */
+            blocks: number;
+            /** Can */
+            can: ("answer" | "message" | "done" | "handOver" | "putOff" | "undo" | "close" | "reopen" | "read" | "star" | "when" | "step" | "assign" | "delegate" | "resume" | "openTo")[];
+            /** Changedat */
+            changedAt: number;
+            /** Closedat */
+            closedAt: number | null;
+            /** Column */
+            column: ("now" | "dated" | "later") | null;
+            /** Delegate */
+            delegate: string | null;
+            /** Due */
+            due: string | null;
+            /** Excerpt */
+            excerpt: string | null;
+            /** Group */
+            group: string | null;
+            /** Guest */
+            guest: string | null;
+            /** Id */
+            id: number;
+            /** Istyped */
+            isTyped: boolean;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "demande" | "info";
+            /** Messages */
+            messages: components["schemas"]["TaskMessage"][];
+            /** Openedto */
+            openedTo: components["schemas"]["Opened"][];
+            /** Options */
+            options: string[];
+            /** Owner */
+            owner: string | null;
+            /** Partner */
+            partner: string | null;
+            /** Priority */
+            priority: ("P1" | "P2" | "P3") | null;
+            /** Ref */
+            ref: string | null;
+            /** Reminders */
+            reminders: string[];
+            /** Responsible */
+            responsible: string | null;
+            /** Result */
+            result: string | null;
+            /** Returnson */
+            returnsOn: string | null;
+            /** Starred */
+            starred: boolean;
+            /** Status */
+            status: ("ouverte" | "faite" | "abandonnee") | null;
+            /** Steps */
+            steps: components["schemas"]["TaskStep"][];
+            /** Stepsclosed */
+            stepsClosed: number;
+            /** Stepstotal */
+            stepsTotal: number;
+            /** Stoppedsince */
+            stoppedSince: number | null;
+            /** Subject */
+            subject: string;
+            /** Turnid */
+            turnId: number | null;
+            /** Upto */
+            upTo: number;
+            /**
+             * Urgency
+             * @enum {string}
+             */
+            urgency: "high" | "medium" | "low";
+            /** Version */
+            version: number;
+            /** Waitingfor */
+            waitingFor: string | null;
+            whole: components["schemas"]["Whole"] | null;
+        };
+        /** Writing */
+        Writing: {
+            /** Text */
+            text: string;
+            /** Upto */
+            upTo: number;
+        };
         /** Written */
         Written: {
             /** Id */
             id: number;
+        };
+        /** Awaiting */
+        yah__awaiting__Awaiting: {
+            /** Asked */
+            asked: components["schemas"]["Asked"][];
+            /** Ispaused */
+            isPaused: boolean;
+            /** Putoff */
+            putOff: components["schemas"]["PutOff-Output"][];
+            /** Readto */
+            readTo: number;
+            /** Screens */
+            screens: components["schemas"]["AtScreen"][];
+            /** Stopped */
+            stopped: components["schemas"]["Stopped"][];
+            /** Tasks */
+            tasks: components["schemas"]["Asked"][];
+            /** Toread */
+            toRead: components["schemas"]["ToRead"][];
+        };
+        /** Archived */
+        yah__routes__agent_api__Archived: {
+            /** Version */
+            version: number;
+        };
+        /** Archived */
+        yah__routes__group_api__Archived: {
+            /** Stamp */
+            stamp: string;
+        };
+        /** Message */
+        yah__routes__site__Message: {
+            /** Text */
+            text: string;
+        };
+        /** Message */
+        yah__routes__task_api__Message: {
+            /** Text */
+            text: string;
+            /** To */
+            to?: string[] | null;
+            /** Upto */
+            upTo: number;
+        };
+        /**
+         * Awaiting
+         * @description Ce qui attend la personne : une demande à laquelle répondre, ou un fil qu'elle n'a pas lu.
+         */
+        yah__site__Awaiting: {
+            /** At */
+            at: number;
+            /** Author */
+            author: string | null;
+            /** Blocking */
+            blocking: boolean;
+            /** Id */
+            id: number;
+            /** Isasked */
+            isAsked: boolean;
+            /** Subject */
+            subject: string;
         };
     };
     responses: never;
@@ -734,6 +2577,403 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    create_api_agents_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                origin?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewAgent"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Agent"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    choices_api_agents_choices_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Choices"];
+                };
+            };
+        };
+    };
+    one_api_agents__name__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Agent"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    archive_api_agents__name__archive_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                origin?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["yah__routes__agent_api__Archived"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Agent"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    write_api_agents__name__card_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                origin?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CardText"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Agent"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    old_card_api_agents__name__card__version__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Card"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    entitle_api_agents__name__long_name_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                origin?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Titled"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Agent"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rename_api_agents__name__name_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                origin?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Named"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Agent"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    place_api_agents__name__place_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                origin?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Placed"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Agent"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    hide_api_agents__name__private_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                origin?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Hidden"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Agent"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_team_api_agents__name__team_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                origin?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Led"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Agent"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    archives_api_archives_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Archives"];
+                };
+            };
+        };
+    };
     answer_api_demands__number__answer_post: {
         parameters: {
             query?: never;
@@ -771,6 +3011,392 @@ export interface operations {
             };
         };
     };
+    finish_api_demands__number__done_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                origin?: string | null;
+            };
+            path: {
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReadTo"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Written"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resume_api_demands__number__resume_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                origin?: string | null;
+            };
+            path: {
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Written"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    undo_api_demands__number__undo_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                origin?: string | null;
+            };
+            path: {
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Written"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    flow_api_flow_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Flow"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_api_groups_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                origin?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewGroup"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Group"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    one_api_groups__name__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Group"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    archive_api_groups__name__archive_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                origin?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["yah__routes__group_api__Archived"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Group"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    paint_api_groups__name__color_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                origin?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Painted"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Group"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    move_api_groups__name__folder_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                origin?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Foldered"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Group"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reopen_api_groups__name__reopen_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                origin?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Reopened"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Group"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    write_api_groups__name__text__kind__post: {
+        parameters: {
+            query?: never;
+            header?: {
+                origin?: string | null;
+            };
+            path: {
+                name: string;
+                kind: "brief" | "current";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CardText"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Group"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     changes_api_live_get: {
         parameters: {
             query?: never;
@@ -786,6 +3412,81 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    every_model_api_models_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Model"][];
+                };
+            };
+        };
+    };
+    earlier_api_news_earlier_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToRead"][];
+                };
+            };
+        };
+    };
+    read_news_api_news_read_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                origin?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReadTo"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Written"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
             };
         };
     };
@@ -853,7 +3554,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Message"];
+                "application/json": components["schemas"]["yah__routes__site__Message"];
             };
         };
         responses: {
@@ -864,6 +3565,812 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Written"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    open_role_api_roles__role__open_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                origin?: string | null;
+            };
+            path: {
+                role: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Written"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    find_api_search_get: {
+        parameters: {
+            query?: {
+                q?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Found"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    settings_of_api_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Settings"];
+                };
+            };
+        };
+    };
+    change_api_settings_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                origin?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewRules"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Settings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    pause_api_settings_pause_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                origin?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Pausing"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Settings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listed_api_tasks_get: {
+        parameters: {
+            query?: {
+                which?: "open" | "mine" | "closed";
+                group?: string | null;
+                role?: string | null;
+                q?: string;
+                after?: string | null;
+                limit?: number;
+                status?: ("faite" | "abandonnee") | null;
+                family?: ("roles" | "person" | "self") | null;
+                infos?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_api_tasks_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                origin?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewTask"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WholeTask"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    one_api_tasks__number__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WholeTask"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    answer_api_tasks__number__answer_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                origin?: string | null;
+            };
+            path: {
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Answered"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WholeTask"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    assign_api_tasks__number__assign_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                origin?: string | null;
+            };
+            path: {
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Assigned"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WholeTask"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    close_api_tasks__number__close_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                origin?: string | null;
+            };
+            path: {
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Seen"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WholeTask"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delegate_api_tasks__number__delegate_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                origin?: string | null;
+            };
+            path: {
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Delegated"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WholeTask"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    done_api_tasks__number__done_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                origin?: string | null;
+            };
+            path: {
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Finished"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WholeTask"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    hand_over_api_tasks__number__hand_over_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                origin?: string | null;
+            };
+            path: {
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Finished"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WholeTask"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    message_api_tasks__number__messages_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                origin?: string | null;
+            };
+            path: {
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["yah__routes__task_api__Message"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WholeTask"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_off_api_tasks__number__put_off_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                origin?: string | null;
+            };
+            path: {
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutOff-Input"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WholeTask"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_api_tasks__number__read_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                origin?: string | null;
+            };
+            path: {
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Seen"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WholeTask"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reopen_api_tasks__number__reopen_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                origin?: string | null;
+            };
+            path: {
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Writing"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WholeTask"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resume_api_tasks__number__resume_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                origin?: string | null;
+            };
+            path: {
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WholeTask"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    star_api_tasks__number__star_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                origin?: string | null;
+            };
+            path: {
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Starred"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WholeTask"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_step_api_tasks__number__steps_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                origin?: string | null;
+            };
+            path: {
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewStep"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WholeTask"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    undo_api_tasks__number__undo_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                origin?: string | null;
+            };
+            path: {
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WholeTask"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    when_api_tasks__number__when_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                origin?: string | null;
+            };
+            path: {
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["When"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WholeTask"];
                 };
             };
             /** @description Validation Error */
@@ -1076,7 +4583,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Reading"];
+                "application/json": components["schemas"]["Reading-Input"];
             };
         };
         responses: {

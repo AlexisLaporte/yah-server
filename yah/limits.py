@@ -30,6 +30,14 @@ class Tries:
                 self.seen.setdefault(who, []).append(now)
 
 
+    def forgive(self, address: str) -> None:
+        """Un essai compté d'avance, et réussi."""
+        with self.lock:
+            for who in networks(address, self.most, self.around):
+                if self.seen.get(who):
+                    self.seen[who].pop()
+
+
 def networks(address: str, most: int, around: int) -> dict[str, int]:
     """Les réseaux qui comptent cet essai, et leur limite. Un abonné IPv6 tient tout un /64, souvent un /48 : ce sont eux
     qu'on compte, pas chacune de leurs adresses."""

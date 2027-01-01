@@ -1,19 +1,26 @@
-"""Le rendu HTML de la boîte de la personne (routes/boite.py) : mêmes règles que ui.py, tout est
+"""Le rendu HTML d'une demande et de ses gestes (routes/boite.py) : mêmes règles que ui.py, tout est
 échappé, aucun script ; noms et signes : docs/lexique.md."""
+import re
+from datetime import timedelta
+
+from . import agenda, settings
 from .rules import PERSON
-from .threads import is_asked
-from .ui import actor, ago, esc, moment, note, number, shell
+from .threads import is_asked, is_hers
+from .ui import actor, ago, esc, lasting, note, number, shell
 
 STATUS_LABELS = {"ouverte": "ouverte", "faite": "faite", "abandonnee": "abandonnée"}
 QUEUES = {"now": "maintenant", "later": "plus tard"}
 
-__all__ = ["done", "first_asked", "index", "kind_of", "note", "sign_of", "thread_page"]
-
 
 def kind_of(one: dict) -> str:
-    if not is_asked(one):
-        return "Nouvelle"
-    return "Bloqué" if one["blocking"] else "Demande"
+    if not is_hers(one):
+        return "Message"
+    return "À faire" if is_task(one) else "À décider"
+
+
+def is_task(one: dict) -> bool:
+    """La même règle que « Pour moi » (awaiting.is_decision)."""
+    return not one["options"] or one["partner"] is not None
 
 
 def sign_of(one: dict) -> str:
@@ -21,60 +28,6 @@ def sign_of(one: dict) -> str:
     if not is_asked(one):
         return "off"
     return "fail" if one["blocking"] else "wait"
-
-
-def first_asked(waiting: list[dict]) -> list[dict]:
-    """Les blocages, les autres demandes, puis les nouvelles."""
-    return sorted(waiting, key=lambda one: (not is_asked(one), not one["blocking"]))
-
-
-def item(one: dict) -> str:
-    sign = sign_of(one)
-    strong = " strong" if sign != "off" else ""
-    label = f'<strong class="st-{sign}">{kind_of(one)}</strong>' if sign != "off" else kind_of(one)
-    return (f'<li><a class="msg" href="/boite/{one["id"]}"><span class="dot {sign}" aria-hidden="true"></span>'
-            f'<span><span class="subject{strong}">{esc(one["subject"])}</span>'
-            f'<span class="meta">{number(one)} · {label} · {esc(one["author"] or "sans rôle")} · {esc(ago(one["last"]["at"]))}</span></span></a></li>')
-
-
-def notifications(push_key: str | None) -> str:
-    """Le réglage des notifications de cet appareil : static/push.js le montre et le fait marcher ;
-    sans script, il reste caché."""
-    return (f'<div id="push" data-key="{esc(push_key or "")}" hidden style="border-top: 1px solid var(--hair); padding: 10px 0">'
-            f'<div style="display: flex; flex-direction: column; gap: 8px"><span>Notifications sur cet appareil</span>'
-            f'<span id="push-state" class="small muted" role="status"></span><div class="actions">'
-            f'<button class="btn primary" type="button" id="push-on" hidden>Activer sur cet appareil</button>'
-            f'<button class="btn" type="button" id="push-test" hidden>Envoyer un essai</button>'
-            f'<button class="btn" type="button" id="push-off" hidden>Couper sur cet appareil</button></div>'
-            f'<span class="small muted">Les demandes qui t\'attendent, hors pause.</span></div></div>')
-
-
-def index(person, waiting: list[dict], paused: dict | None, message: str = "", push_key: str | None = None) -> str:
-    """`waiting` : les en-têtes de ce qui attend la personne."""
-    banner = (f'<div class="note bad actions" style="justify-content: space-between"><span><strong>En pause</strong> '
-              f'depuis {esc(moment(paused["since"]))} ({esc(paused["by"])}) : aucun message ne devient un tour.</span>'
-              f'<form method="post" action="/boite/pause" style="margin: 0"><input type="hidden" name="action" value="off">'
-              f'<button class="btn" type="submit">Reprendre la remise</button></form></div>') if paused else ""
-    asked = sum(map(is_asked, waiting))
-    news = len(waiting) - asked
-    items = (f'<ul class="items">{"".join(map(item, first_asked(waiting)))}</ul>' if waiting
-             else '<p class="muted">Rien ne t\'attend.</p>')
-    seen = max((one["last"]["id"] for one in waiting), default=0)
-    read_all = (f'<form method="post" action="/boite/lu" style="margin: 0"><input type="hidden" name="upTo" value="{seen}">'
-                f'<button class="btn" type="submit">Marquer les nouvelles lues</button></form>') if news else ""
-    pause = ('' if paused else
-             '<details><summary><span>Pause</span><span class="small muted">remise normale ›</span></summary>'
-             '<div style="padding-bottom: 12px" class="actions"><p class="small muted" style="margin: 0">En pause, aucun '
-             'message ne devient un tour, et aucune notification ne part.</p>'
-             '<form method="post" action="/boite/pause" style="margin: 0"><input type="hidden" name="action" value="on">'
-             '<button class="btn" type="submit">Mettre en pause</button></form></div></details>')
-    counts = [f"{n} {word}{'s' if n > 1 else ''}" for n, word in ((asked, "demande"), (news, "nouvelle")) if n]
-    body = (f'<div><h1>Boîte</h1><p class="lead small">{" et ".join(counts) or "Rien ne t\'attend"} · '
-            f'{"en pause" if paused else "remise normale"}</p></div>{banner}{message}'
-            f'<section aria-label="Ce qui t\'attend">{items}{read_all}</section>'
-            f'<section style="border-top: 1px solid var(--hair); padding-top: 8px"><h2 class="label">Réglages</h2>'
-            f'{notifications(push_key)}{pause}</section>')
-    return shell("yah · boîte", person, body, "boite", narrow=True)
 
 
 def arranged(detail: dict) -> str:
@@ -87,7 +40,7 @@ def arranged(detail: dict) -> str:
     queue = f"« {QUEUES[detail['queue']]} »" if detail.get("queue") else ""
     said = [f"rangée en {queue}" if queue else ""]
     if "priority" in detail:
-        said.append(f"priorité {detail['priority'] or 'retirée'}")
+        said.append("marquée urgente" if detail["priority"] == "P1" else "non urgente")
     if "due" in detail:
         said.append(f"échéance {day(detail['due']) if detail['due'] else 'retirée'}")
     if "reminders" in detail:
@@ -103,8 +56,13 @@ def gesture_of(one: dict) -> str:
     """Ce qu'a fait un message qui est un geste."""
     detail = one["detail"] or {}
     return {"message": "", "passee": f"passée de {detail.get('from')} à {detail.get('to')}",
-            "rangee": arranged(detail), "faite": "close : faite",
+            "rangee": "relance" if detail.get("nudge") else arranged(detail), "faite": "close : faite",
             "abandonnee": "close : abandonnée", "rouverte": "rouverte"}[one["kind"]]
+
+
+def with_own_links(text: str) -> str:
+    """Le texte échappé ; seules les adresses de yah même s'ouvrent d'un appui, jamais celle d'ailleurs qu'un agent aurait écrite."""
+    return re.sub(rf"{re.escape(esc(settings.origin()))}/(?:[\w\-./?=%]|&amp;)*[\w\-/=%]", lambda found: f'<a href="{found[0]}" style="text-decoration: underline">{found[0]}</a>', esc(text))
 
 
 def said(one: dict, is_first: bool) -> str:
@@ -112,33 +70,51 @@ def said(one: dict, is_first: bool) -> str:
     who = "yah" if one["author"] is None and one["channel"] in ("conversion", "rappel", "etapes") else actor(one["author"])
     meta = "" if is_first else (f'<p class="small muted" style="margin: 0 0 4px">'
                                 f'{esc(" · ".join(filter(None, (who, gesture_of(one), ago(one["at"])))))}</p>')
-    text = (f'<div style="white-space: pre-wrap; font-size: 15px; line-height: 1.6">{esc(one["text"])}</div>'
+    text = (f'<div style="white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; line-height: 1.6">{with_own_links(one["text"])}</div>'
             if one["text"] else "")
     line = "" if is_first else ' style="border-top: 1px solid var(--hair); padding-top: 12px"'
     return f"<div{line}>{meta}{text}</div>"
 
 
-def thread_page(person, one: dict, message: str = "", draft: str = "", trail: str = "", facts: str = "", star: str = "", when: str = "", style: str = "",
-                session: str = "") -> str:
+STYLE = """
+.task { display: flex; flex-direction: column; gap: 28px; } .task > div, .task > aside { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.task > aside { border-top: 1px solid var(--bd); padding-top: 20px; } .task .when { padding: 0; border: 0; }
+.halted { display: flex; flex-direction: column; gap: 12px; align-items: flex-start; padding: 14px 18px; border-radius: 16px; background: var(--card); } .halted p { margin: 0; }
+@media (min-width: 1000px) { .task { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 48px; align-items: start; } .task > aside { border-top: 0; padding-top: 0; }
+  .task .dates { flex-direction: column; } .task .dates > div { flex: none; } }
+"""
+
+
+def halted(one: dict, since: int) -> str:
+    """Son agent a commencé sans finir, et n'y travaille plus : elle peut le relancer."""
+    return (f'<div class="halted"><p><b>{esc(one["assignee"])}</b> n\'y travaille plus depuis {lasting(since)}. Tu n\'as rien à faire, sauf si tu veux le relancer.</p>'
+            f'<form method="post" action="/demande/{one["id"]}/relancer" style="margin: 0"><button class="btn primary" type="submit" style="min-height: 44px">Relancer</button></form></div>')
+
+
+def thread_page(person, one: dict, message: str = "", draft: str = "", trail: str = "", facts: str = "", steps: str = "", side: str = "", style: str = "",
+                stopped_since: int | None = None) -> str:
     """Un fil avec ses messages, et ce que la personne peut y faire : écrire, dans toute demande ouverte.
-    `trail` : d'où l'on vient, sinon la boîte ; `facts` : où en est la demande, `star` : le bouton de
-    son étoile (ui_demands), `when` : quand la faire (ui_tasks), et son `style` ;
-    `session` : celle de son porteur, à ouvrir (ui_equipe)."""
+    `one["guest"]` : l'humain d'un groupe qui la porte, seul ou à deux, et lira ce qu'elle écrit.
+    Le texte d'abord, et de quoi répondre ; ce qui la règle est à côté, ou dessous sur un téléphone (`side`, avec son `style`).
+    `trail` : d'où l'on vient, sinon « Pour moi » ; `facts` : où en est la demande (ui_demands) ; `steps` : ses étapes (ui_steps) ;
+    `stopped_since` : depuis quand son agent n'y travaille plus."""
     page = "equipe" if trail else "boite"
-    asked, sign = is_asked(one), sign_of(one)
-    state = "attend ta réponse" if asked else STATUS_LABELS.get(one["status"], "")
+    asked, sign, is_put_off = is_hers(one), sign_of(one), is_hers(one) and not is_asked(one)
+    state = f"rangée jusqu'au {day(one['returnsOn'])}" if is_put_off else ", ".join(filter(None, ("" if is_task(one) else "attend ta réponse", "arrêté sans toi" if one["blocking"] else ""))) if asked else STATUS_LABELS.get(one["status"], "")
     label = " · ".join(filter(None, (kind_of(one) if asked or one["kind"] == "info" else "Demande", state)))
     chip = (f'<span class="chip {sign if asked else "idle"}"><span class="dot {sign}" aria-hidden="true"></span>{esc(label)}</span>')
     first, *rest = one["messages"]
     where = f' · {first["machine"]}' if first["machine"] else ""
-    head = (f'{trail or "<nav class=\"crumbs\"><a href=\"/boite\">‹ Boîte</a></nav>"}'
+    head = (f'{trail or "<nav class=\"crumbs\"><a href=\"/a-faire\">‹ Pour moi</a></nav>"}'
             f'<div style="display: flex; flex-direction: column; gap: 8px; align-items: flex-start">{chip}'
             f'<h1>{esc(one["subject"])}</h1><p class="small muted" style="margin: 0">'
             f'{number(one)} · {esc(actor(one["author"]))}{esc(where)} · {esc(ago(one["at"]))}</p>'
-            f'{f"<p class=\"small muted\" style=\"margin: 0\">{facts}</p>" if facts else ""}{session}{star}</div>{message}{when}'
-            f'{said(first, True)}{"".join(said(m, False) for m in rest)}')
+            f'{f"<p class=\"small muted\" style=\"margin: 0\">{facts}</p>" if facts else ""}</div>{message}'
+            f'{halted(one, stopped_since) if stopped_since else ""}{said(first, True)}{steps}{"".join(said(m, False) for m in rest)}')
     action, seen = f"/boite/{one['id']}", f'<input type="hidden" name="upTo" value="{one["last"]["id"]}">'
     title = f"{one['subject']} · yah"
+    if one["guest"]:
+        head += f'<p class="note" role="note">{esc(one["guest"])} lira ce que tu écris ici.</p>'
     unread = any(r["unread"] for r in one["readers"] if r["actor"] == PERSON)
     if not asked:
         read = (f'<form method="post" action="{action}/lu" style="margin: 0">{seen}'
@@ -147,21 +123,51 @@ def thread_page(person, one: dict, message: str = "", draft: str = "", trail: st
         if (gesture := gesture_left(one)) is not None:
             path, label, button = gesture
             write = field(person, action, seen, draft, label,
-                          f'<button class="btn" type="submit" formaction="{action}/{path}">{button}</button>')
-        return shell(title, person, head + read + write, page, narrow=True, style=style)
+                          f'<button class="btn" type="submit" formaction="{action}/{path}">{button}</button>' + (closing(one, action) if one["partner"] == PERSON else ""))
+        return framed(title, person, head + read + write, page, side, style)
     choices = "".join(
         f'<form method="post" action="{action}/reponse" style="margin: 0">{seen}<input type="hidden" name="choice" value="{rank}">'
         f'<button class="btn block{" primary" if rank == 0 else ""}" type="submit">{esc(option)}</button></form>'
         for rank, option in enumerate(one["options"] or []))
+    finished = (f'<form method="post" action="{action}/fini" style="margin: 0">{seen}<button class="btn{"" if choices else " primary"} block" type="submit">'
+                f'C\'est fait</button></form>') if is_task(one) else ""
+    if one.get("canHandOver"):
+        finished += (f'<form method="post" action="{action}/rendre" style="margin: 0">{seen}<button class="btn block" type="submit">Non, fais-le toi</button></form>')
+    finished += put_off_form(one, action, seen, is_put_off)
     body = (head + (f'<section style="display: flex; flex-direction: column; gap: 10px"><h2 class="label">Choisir</h2>'
                     f'{choices}</section>' if choices else "")
-            + field(person, action, seen, draft, "Ou répondre librement" if choices else "Répondre",
-                    f'<button class="btn{"" if choices else " primary"}" type="submit">Envoyer la réponse</button>'
+            + finished + field(person, action, seen, draft, "Ou répondre librement" if choices else f"Ou répondre à {actor(one['partner'])}, qui la reprend" if one["partner"] else "Ou répondre, ce qui la clôt",
+                    f'<button class="btn" type="submit">Envoyer la réponse</button>'
                     f'<button class="btn" type="submit" formaction="{action}/message">Demander une précision</button>')
             + f'<details style="border-top: 1px solid var(--hair)"><summary><span class="small muted">Autres gestes ›</span></summary>'
             f'<form method="post" action="{action}/close" style="margin: 0 0 8px">{seen}'
             f'<button class="btn danger" type="submit">Fermer sans répondre</button></form></details>')
-    return shell(title, person, body, "boite", narrow=True)
+    return framed(title, person, body, "boite", side, style)
+
+
+def put_off_form(one: dict, action: str, seen: str, is_put_off: bool) -> str:
+    """Rien à y faire avant un jour : son échéance si elle est à venir, ou celui qu'elle choisit."""
+    today = agenda.today()
+
+    def form(inside: str) -> str:
+        return f'<form method="post" action="{action}/ranger" style="margin: 0; display: flex; gap: 8px; flex-wrap: wrap; align-items: center">{seen}{inside}</form>'
+    if is_put_off:
+        return form('<button class="btn block" type="submit">Ramener maintenant</button>')
+    if one["due"] and one["due"] > today.isoformat():
+        return form(f'<input type="hidden" name="until" value="{one["due"]}"><button class="btn block" type="submit">Lu, revient le {day(one["due"])}</button>')
+    first = (today + timedelta(days=1)).isoformat()
+    return form(f'<button class="btn" type="submit">Plus tard, le</button><input type="date" name="until" required min="{first}" value="{first}" aria-label="Le jour où elle revient">')
+
+
+def framed(title: str, person, main: str, page: str, side: str, style: str) -> str:
+    if not side:
+        return shell(title, person, main, page, narrow=True, style=STYLE + style)
+    return shell(title, person, f'<div class="task"><div>{main}</div><aside aria-label="Réglages de la tâche">{side}</aside></div>', page, style=STYLE + style)
+
+
+def closing(one: dict, action: str) -> str:
+    """À deux, la personne seule dit que c'est fini."""
+    return f'<button class="btn" type="submit" formaction="{action}/fini">C\'est fait</button>' if one["partner"] else ""
 
 
 def gesture_left(one: dict) -> tuple[str, str, str] | None:
@@ -191,5 +197,5 @@ def field(person, action: str, seen: str, draft: str, label: str, buttons: str) 
 
 
 def done(code: str) -> str:
-    return note("good", {"reponse": "Réponse envoyée.", "message": "Message envoyé.", "close": "Fermé.", "rouvrir": "Envoyé.",
-                         "lu": "Marqué lu.", "quand": "Enregistré.", "etape": "Étape ajoutée.", "passer": "Passée : son nouveau porteur l'a en « maintenant ».", "pause": "Pause posée.", "reprise": "Remise reprise."}.get(code, "Fait.")) if code else ""
+    return note("good", {"reponse": "Réponse envoyée.", "message": "Message envoyé.", "close": "Fermé.", "fini": "Close.", "rouvrir": "Envoyé.",
+                         "lu": "Marqué lu.", "quand": "Enregistré.", "etape": "Étape ajoutée.", "relancee": "Agent relancé sur cette tâche.", "passer": "Passée : son nouveau porteur l'a en « maintenant »."}.get(code, "Fait.")) if code else ""

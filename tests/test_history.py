@@ -118,22 +118,30 @@ def test_words_are_folded_as_the_database_does(database):
 
 def test_the_page_shows_everything_to_the_person(past, app_client):
     laptop, made = past
-    page = get(app_client, "/historique")
-    assert 'aria-current="page">Historique' in page and "Aujourd&#x27;hui" in page
+    whole = get(app_client, "/historique")
+    assert [int(one) for one in re.findall(r'href="/(?:demande|boite)/(\d+)"', whole)] == [made[name] for name in ("dropped", "asked", "typed", "self", "info", "roles")]
+    assert "&lt;span" not in whole
+    page = get(app_client, "/historique?voir=roles")
+    assert 'aria-current="page">Activité' in page and "Aujourd&#x27;hui" in page
     assert [int(one) for one in re.findall(r'href="/(?:demande|boite)/(\d+)"', page)] == [made[name] for name in ("dropped", "info", "roles")]
-    assert "chief alpha → vitrine cto · abandonnée en" in page and "yah cto → yah client · info" in page
+    assert "<b>vitrine cto</b> a renoncé à « Refaire la vitrine »" in page and "vitrine · demandé par chief alpha · en " in page
+    assert "<b>yah cto</b> a écrit à yah client « Relève terminée »" in page and "<b>yah client</b> a fini « Copier la base de données »" in page
     pills = re.findall(r'class="pill"[^>]*>([^<]+) <span[^>]*>(\d+)<', page)
-    assert pills == [("Entre les rôles", "3"), ("Avec toi", "2"), ("Tâches d&#x27;un rôle", "1"), ("Tout", "6")]
-    assert 'href="/historique?projet=vitrine"' in page
+    assert pills == [("Tout", "6"), ("Entre agents", "3"), ("Avec toi", "2"), ("Tâches d&#x27;un agent", "1")]
+    assert 'href="/historique?voir=roles&amp;projet=vitrine"' in page
     mine = get(app_client, "/historique?voir=toi")
-    assert "toi → yah cto · faite en" in mine and "yah cto → toi · répondue" in mine and "Copier la base" not in mine
-    found = get(app_client, "/historique?voir=tout&q=signaler")
-    assert "1 trouvée pour « signaler »" in found and "<mark>signaler</mark>" in found and 'name="voir" value="tout"' in found
+    assert "<b>yah cto</b> a fini « Continue »" in mine and "demandé par toi" in mine and "<b>Tu</b> as répondu à yah cto « On publie ? »" in mine and "Copier la base" not in mine
+    found = get(app_client, "/historique?voir=toi&q=signaler")
+    assert "Rien ne correspond" in found
+    found = get(app_client, "/historique?voir=roles&q=signaler")
+    assert "1 trouvée pour « signaler »" in found and "<mark>signaler</mark>" in found and 'name="voir" value="roles"' in found
+    start(laptop, "personne", kind="info", subject="C'est prêt")
+    assert "<b>yah cto</b> t&#x27;a écrit « C&#x27;est prêt »" in get(app_client, "/historique?voir=toi")
     # Le mot n'est que dans l'échange : la ligne montre l'endroit.
     assert "<span>Avant le <mark>retrait</mark> des tables</span>" in get(app_client, "/historique?q=retrait")
     assert "Rien ne correspond" in get(app_client, "/historique?q=absente")
     role = get(app_client, "/historique?voir=tout&role=vitrine%20cto")
-    assert "Refaire la vitrine" in role and "Copier la base" not in role and "tous les rôles" in role
+    assert "Refaire la vitrine" in role and "Copier la base" not in role and "tous les agents" in role
     assert "Refaire la vitrine" in get(app_client, "/historique?voir=x&etat=x&avant=x")
     assert "&lt;b&gt;" in get(app_client, "/historique?q=<b>") and "<b>&" not in get(app_client, "/historique?q=<b>")
 

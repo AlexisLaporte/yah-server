@@ -10,6 +10,8 @@ from .locks import CHART, lock
 from .routes.versions import check_group
 from .rules import TRANSVERSE, check_folder, ms
 
+# Les couleurs du nom d'un groupe : aucune ne dit un état (docs/lexique.md).
+COLORS = ("rouge", "orange", "olive", "vert", "turquoise", "bleu", "violet", "rose", "sable")
 COLUMNS = """p.*, (SELECT max(version) FROM documents WHERE group_name = p.name AND kind = 'brief') AS brief,
              (SELECT max(version) FROM documents WHERE group_name = p.name AND kind = 'chantier' AND NOT deleted) AS current"""
 
@@ -27,7 +29,7 @@ def project_of(conn, name: str) -> dict:
 
 
 def public(row: dict) -> dict:
-    return {"name": row["name"], "status": row["status"], "folder": row["folder"], "version": row["version"],
+    return {"name": row["name"], "status": row["status"], "folder": row["folder"], "color": row["color"], "version": row["version"],
             "brief": row["brief"], "current": row["current"], "seq": row["seq"],
             "author": actors.author_public(row), "at": ms(row["at"])}
 
@@ -94,6 +96,20 @@ def save(conn, name: str, status: str, folder: str | None, author: Author) -> No
                                         author_machine, author_role, author_session, author_surface)
            SELECT name, version, status, folder, author_machine, author_role, author_session, author_surface
            FROM projects WHERE name = %s""", (name,))
+
+
+def paint(conn, name: str, color: str | None, author: Author) -> dict:
+    """La couleur de son nom, la même partout où il se montre. Un goût, pas un état : ni version, ni historique, le dernier choix gagne."""
+    check_group(name)
+    if name == TRANSVERSE:
+        raise HTTPException(409, f"« {TRANSVERSE} » range les rôles transverses : ce n'est pas un groupe")
+    if color is not None and color not in COLORS:
+        raise HTTPException(422, f"couleur inconnue : « {color} » ({', '.join(COLORS)}, ou null)")
+    lock(conn, CHART)
+    reservations.check_group(conn, name, author.machine)
+    project_of(conn, name)
+    conn.execute("UPDATE projects SET color = %s, seq = nextval('yah_seq') WHERE name = %s", (color, name))
+    return get(conn, name)
 
 
 def touch(conn, name: str) -> None:

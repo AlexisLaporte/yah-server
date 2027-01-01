@@ -14,6 +14,8 @@ from typing import Protocol
 
 import jwt
 
+from .oidc import Keys
+
 
 class KeySource(Protocol):
     def get_signing_key_from_jwt(self, token: str) -> jwt.PyJWK: ...
@@ -28,16 +30,14 @@ class Access:
         issuer, audience = os.environ.get("YAH_ACCESS_ISSUER"), os.environ.get("YAH_ACCESS_AUDIENCE")
         if not issuer or not audience:
             raise RuntimeError("YAH_ACCESS_ISSUER et YAH_ACCESS_AUDIENCE manquent : yah vérifie l'assertion Cloudflare Access")
-        keys = jwt.PyJWKClient(
-            f"{issuer.rstrip('/')}/cdn-cgi/access/certs", cache_keys=True, lifespan=3600, timeout=10,
-            # Cloudflare refuse l'agent par défaut de urllib.
-            headers={"User-Agent": "yah"},
-        )
-        return cls(issuer, audience, keys)
+        return cls(issuer, audience, Keys(f"{issuer.rstrip('/')}/cdn-cgi/access/certs", fresh_s=3600.0))
 
     def verify(self, assertion: str) -> dict:
         """Les revendications de l'assertion ; lève jwt.PyJWTError si elle n'est pas valide."""
-        key = self.keys.get_signing_key_from_jwt(assertion)
+        try:
+            key = self.keys.get_signing_key_from_jwt(assertion)
+        except (OSError, ValueError) as error:
+            raise jwt.PyJWKClientError(f"clés de Cloudflare Access illisibles ({type(error).__name__})") from None
         return jwt.decode(
             assertion, key.key, algorithms=["RS256"], audience=self.audience, issuer=self.issuer,
             options={"require": ["exp", "iat", "iss", "aud"]}, leeway=30,

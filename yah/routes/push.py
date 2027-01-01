@@ -12,9 +12,10 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from ..auth import admitted
+from ..auth import served
+from ..push import forget
 from .edit import Person, person_of, same_origin
 
 router = APIRouter()
@@ -37,7 +38,7 @@ def asset(name: str) -> Response:
 
 for _name in ASSETS:
     router.add_api_route(f"/{_name}", lambda name=_name: asset(name), methods=["GET"],
-                          dependencies=[Depends(admitted)], include_in_schema=False)
+                          dependencies=[Depends(served)], include_in_schema=False)
 
 
 # Les services de notification des navigateurs : yah n'envoie à aucun autre hôte (ni le réseau de la box,
@@ -83,6 +84,19 @@ class Endpoint(BaseModel):
     _endpoint = field_validator("endpoint")(push_endpoint)
 
 
+class Device(BaseModel):
+    """L'un ou l'autre : son adresse d'envoi, ou l'empreinte que donne /api/settings."""
+    model_config = ConfigDict(extra="forbid")
+    endpoint: str | None = Field(default=None, max_length=2048, pattern=r"^https://")
+    id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+    @model_validator(mode="after")
+    def one_of_them(self):
+        if (self.endpoint is None) == (self.id is None):
+            raise ValueError("donner endpoint ou id")
+        return self
+
+
 @router.post("/push/subscriptions", status_code=201, dependencies=[Depends(same_origin)])
 def subscribe(subscription: Subscription, request: Request, person: Person = Depends(person_of)) -> dict:
     if request.app.state.push.vapid is None:
@@ -97,9 +111,9 @@ def subscribe(subscription: Subscription, request: Request, person: Person = Dep
 
 
 @router.post("/push/subscriptions/remove", dependencies=[Depends(same_origin)])
-def unsubscribe(target: Endpoint, request: Request, _: Person = Depends(person_of)) -> dict:
+def unsubscribe(target: Device, request: Request, _: Person = Depends(person_of)) -> dict:
     with request.app.state.pool.connection() as conn:
-        gone = conn.execute("DELETE FROM push_subscriptions WHERE endpoint = %s", (target.endpoint,)).rowcount
+        gone = forget(conn, target.endpoint, target.id)
     return {"removed": gone}
 
 
@@ -109,7 +123,7 @@ async def test(target: Endpoint, request: Request, person: Person = Depends(pers
     if push.vapid is None:
         raise HTTPException(503, "notifications non configurées sur le serveur (YAH_VAPID_PRIVATE_KEY)")
     message = {"title": "yah · essai", "body": f"Les notifications arrivent sur cet appareil, {person.name}.",
-               "url": "/equipe", "tag": "yah-essai"}
+               "url": "/a-faire", "tag": "yah-essai"}
     sent = await run_in_threadpool(push.deliver, request.app.state.pool, message, target.endpoint)
     if not sent:
         raise HTTPException(404, "cet appareil n'est pas inscrit, ou son service de notification a refusé l'envoi")

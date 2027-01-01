@@ -5,19 +5,23 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict
 
 from .. import projects, texts
-from ..auth import Author, author_of, machine_of
+from ..auth import Author, author_of, editor_of, machine_of
 from ..documents import Text, public
+from ..groups import KINDS
 from .versions import Body, expected_version
 
 router = APIRouter()
-# L'en cours est rangé en base sous son ancien genre, « chantier ».
-KINDS = {"brief": "brief", "current": "chantier"}
 
 
 class Put(BaseModel):
     model_config = ConfigDict(extra="forbid")
     status: Literal["active", "archived"]
     folder: str | None
+
+
+class Paint(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    color: str | None
 
 
 @router.get("/projects")
@@ -56,6 +60,15 @@ def put(group: str, payload: Put, request: Request, response: Response, author: 
 def history(group: str, request: Request, _: str = Depends(machine_of)) -> dict:
     with request.app.state.pool.connection() as conn:
         return {"versions": projects.history(conn, group)}
+
+
+@router.put("/projects/{group}/color")
+def paint(group: str, payload: Paint, request: Request, author: Author = Depends(editor_of)) -> dict:
+    """La couleur du groupe, par un rôle ou par le centre des sessions."""
+    with request.app.state.pool.connection() as conn, conn.transaction():
+        row = projects.paint(conn, group, payload.color, author)
+    request.app.state.marks.advance("projects")
+    return projects.public(row)
 
 
 @router.get("/projects/{group}/{kind}")

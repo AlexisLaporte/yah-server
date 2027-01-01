@@ -1,3 +1,4 @@
+import { TaskLink } from '@/components/task/TaskLink'
 import { type Question, useAnswer } from '@/api/queries'
 import { shortNumber } from '@/lib/roles'
 import { Button } from './ui/button'
@@ -19,7 +20,7 @@ export function QuestionCard({ question }: { question: Question }) {
             {option}
           </Button>
         ))}
-        <a href={`/boite/${question.id}`} className="flex min-h-11 items-center text-sm font-semibold">Répondre autre chose ›</a>
+        <TaskLink id={question.id} old="boite" className="flex min-h-11 items-center text-sm font-semibold">Répondre autre chose ›</TaskLink>
       </div>
       {answer.error && <p role="alert" className="text-sm text-fail">Pas envoyé : {answer.error.message}</p>}
     </section>

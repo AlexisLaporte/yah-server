@@ -52,7 +52,7 @@ def test_the_person_logs_in_and_out(client):
 def test_login_refuses_forged_requests_and_foreign_targets(client, database):
     assert enter(client, origin="https://ailleurs.test").status_code == 403
     for target in ("https://ailleurs.test", "//ailleurs.test", "/\\ailleurs.test", "/a\r\nb"):
-        assert enter(client, target=target).headers["location"] == "/equipe"
+        assert enter(client, target=target).headers["location"] == "/a-faire"
     assert client.get("/equipe").status_code == 200
     # Expirée, ou ouverte sous un autre mot de passe : elle ne vaut plus rien.
     for change in ("expires_at = now()", "expires_at = now() + interval '1 day', password_key = '\\x00'"):

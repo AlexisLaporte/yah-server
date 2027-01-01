@@ -5,6 +5,7 @@ import time
 import pytest
 
 from conftest import actor, found, project, seat, sid, text
+from test_tools import refused as turned_down, said
 from yah import cli
 
 ROOT, OTHER, CTO = sid(), sid(), sid()
@@ -41,6 +42,15 @@ def test_texts_of_a_reserved_group_are_written_only_from_its_machine(reserved):
     assert batch.status_code == 403
     assert text(vps, "/projects/infra-coffre/current", "Priorités", by="infra coffre").status_code == 200
     assert portable.call("GET", "/reservations").json() == {"reservations": [{"group": "infra-coffre", "machine": "serveur"}]}
+
+
+def test_the_team_of_a_reserved_group_changes_only_from_its_machine(reserved):
+    portable, vps = reserved["portable"], reserved["serveur"]
+    seat(portable, "harness", "chief beta", boss="chief alpha")
+    for change in ({"new_name": "prise"}, {"lead": "chief beta"}):
+        assert "réservé" in turned_down(portable, "role", "chief alpha", equipe="infra-coffre", **change), change
+    assert "réservé" in turned_down(portable, "role", "chief alpha", move="chief beta", helps="infra-coffre")
+    assert "Équipe « coffre »" in said(vps, "role", "infra coffre", equipe="infra-coffre", new_name="coffre")
 
 
 def test_no_role_enters_leaves_or_changes_in_a_reserved_group_from_another_machine(reserved):

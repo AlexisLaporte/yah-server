@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 import psycopg
 
 from conftest import ORIGIN, actor, assertion, found, project, quoted, seat, text
-from test_sessions import publish, session
+from test_sessions import now, publish, session
 from test_threads import on, start, views
 
 
@@ -51,7 +51,7 @@ def test_a_project_is_archived_with_its_roles_then_reopened(app_client, machines
     assert text(vps, "/actors/vitrine%20dev/card", "# vitrine dev").status_code == 200
     assert actor(vps, "vitrine seo", status="archived").status_code == 200
     page = get(app_client, "/projet/vitrine/archiver")
-    assert "Archiver le projet et ses 2 rôles" in page and "vitrine seo" not in page
+    assert "Archiver le groupe et ses 2 agents" in page and "vitrine seo" not in page
     done = post(app_client, "/projet/vitrine/archiver", stamp=stamp(page))
     assert done.status_code == 303 and done.headers["location"] == "/archives?ok=archive"
     now = found(vps, "/projects/vitrine")
@@ -64,7 +64,7 @@ def test_a_project_is_archived_with_its_roles_then_reopened(app_client, machines
     # Les rôles archivés du même geste sont cochés d'avance, pas celui qui l'était déjà.
     page = get(app_client, "/projet/vitrine")
     assert 'value="vitrine cto" checked' in page and 'value="vitrine dev" checked' in page
-    assert 'value="vitrine seo">' in page and "archivé avant le projet" in page
+    assert 'value="vitrine seo">' in page and "archivé avant le groupe" in page
     # Un rôle sans son manager ne se rouvre pas, et rien n'est changé à moitié.
     lone = post(app_client, "/projet/vitrine/rouvrir", version=now["version"], role=["vitrine dev"])
     assert lone.status_code == 409 and "vitrine cto" in lone.text
@@ -74,7 +74,7 @@ def test_a_project_is_archived_with_its_roles_then_reopened(app_client, machines
     assert state(vps, "vitrine dev") == ("active", "vitrine", "vitrine cto")
     assert state(vps, "vitrine seo")[0] == "archived"
     assert found(vps, "/actors/vitrine%20dev/card")["body"] == "# vitrine dev"
-    assert "Projet rouvert" in get(app_client, "/projet/vitrine")
+    assert "Groupe rouvert" in get(app_client, "/projet/vitrine")
 
 
 def test_an_archive_answers_only_for_what_the_page_showed(app_client, machines):
@@ -124,13 +124,13 @@ def test_a_project_and_a_role_are_created(app_client, machines):
     assert found(vps, "/projects/vitrine")["folder"] == "/data/vitrine"
     assert post(app_client, "/projets/nouveau", name="vitrine", folder="").status_code == 412
     assert listed(app_client)["vitrine"] == []
-    made = post(app_client, "/projet/vitrine/role", name="vitrine cto", manager="")
+    made = post(app_client, "/projet/vitrine/role", name="vitrine cto", team="")
     assert made.headers["location"] == "/role/vitrine%20cto?ok=role"
-    # Le manager du projet est proposé pour le rôle suivant.
-    assert 'value="vitrine cto" selected' in get(app_client, "/projet/vitrine/role")
-    assert post(app_client, "/projet/vitrine/role", name="vitrine dev", manager="vitrine cto").status_code == 303
+    # L'équipe du projet, née avec son premier rôle, est proposée pour le suivant.
+    assert 'value="vitrine" selected' in get(app_client, "/projet/vitrine/role")
+    assert post(app_client, "/projet/vitrine/role", name="vitrine dev", team="vitrine").status_code == 303
     assert state(vps, "vitrine dev") == ("active", "vitrine", "vitrine cto")
-    assert post(app_client, "/projet/vitrine/role", name="Vitrine DEV", manager="").status_code == 412
+    assert post(app_client, "/projet/vitrine/role", name="Vitrine DEV", team="").status_code == 412
     page = get(app_client, "/projet/vitrine")
     assert page.index("/role/vitrine%20cto") < page.index("/role/vitrine%20dev") and "vitrine dev créé" in page
     folder = post(app_client, "/projet/vitrine/dossier", version=1, folder="")
@@ -142,19 +142,19 @@ def test_a_role_changes_manager_and_project(app_client, machines):
     small_team(vps)
     assert project(vps, "autre").status_code == 200
     page = get(app_client, "/role/vitrine%20dev")
-    # Ni lui-même ni un rôle sous lui n'est proposé comme manager.
-    choices = page[page.index('id="manager"'):page.index("</select>", page.index('id="manager"'))]
-    assert "vitrine cto" in choices and "vitrine dev" not in choices and "vitrine seo" not in choices
-    assert "des rôles sont sous lui : vitrine seo" in page
-    loop = post(app_client, "/role/vitrine%20dev", version=1, group="vitrine", manager="vitrine seo")
+    # Ni son équipe à lui, ni une équipe sous lui n'est proposée.
+    choices = page[page.index('id="team"'):page.index("</select>", page.index('id="team"'))]
+    assert "chef : vitrine cto" in choices and "vitrine dev" not in choices and "vitrine seo" not in choices
+    assert "des agents sont sous lui : vitrine seo" in page
+    loop = post(app_client, "/role/vitrine%20dev", version=1, group="vitrine", team="vitrine dev")
     assert loop.status_code == 422 and "cycle" in loop.text
-    assert post(app_client, "/role/vitrine%20dev", version=1, group="", manager="").status_code == 422
-    moved = post(app_client, "/role/vitrine%20dev", version=1, group="autre", manager="")
+    assert post(app_client, "/role/vitrine%20dev", version=1, group="", team="").status_code == 422
+    moved = post(app_client, "/role/vitrine%20dev", version=1, group="autre", team="")
     assert moved.status_code == 303 and state(vps, "vitrine dev") == ("active", "autre", None)
-    assert post(app_client, "/role/vitrine%20dev", version=1, group="autre", manager="").status_code == 412
+    assert post(app_client, "/role/vitrine%20dev", version=1, group="autre", team="").status_code == 412
     assert "part vers autre" in get(app_client, "/projet/vitrine")
     assert "arrive de vitrine" in get(app_client, "/projet/autre")
-    transverse = post(app_client, "/role/vitrine%20seo", version=1, group="_", manager="")
+    transverse = post(app_client, "/role/vitrine%20seo", version=1, group="_", team="")
     assert transverse.status_code == 303 and state(vps, "vitrine seo") == ("active", None, None)
     assert "/role/vitrine%20seo" in get(app_client, "/projet/_")
 
@@ -164,9 +164,9 @@ def test_a_role_is_archived_and_reopened_from_its_page(app_client, machines):
     small_team(vps)
     assert post(app_client, "/role/vitrine%20seo/archiver", version=1).status_code == 303
     page = get(app_client, "/role/vitrine%20seo")
-    assert "Archivé par Camille" in page and "Rouvrir le rôle" in page
+    assert "Archivé par Camille" in page and "Rouvrir l'agent" in page
     assert "/role/vitrine%20seo" in get(app_client, "/archives")
-    assert post(app_client, "/role/vitrine%20seo", version=2, group="vitrine", manager="vitrine cto",
+    assert post(app_client, "/role/vitrine%20seo", version=2, group="vitrine", team="vitrine",
                 reopen="1").headers["location"].endswith("ok=rouvert")
     assert state(vps, "vitrine seo") == ("active", "vitrine", "vitrine cto")
     publish(vps, session("vitrine seo"))
@@ -185,13 +185,14 @@ def test_a_role_page_shows_its_views(app_client, machines):
     done = start(vps, "vitrine dev", role="vitrine dev", subject="Finie", text=None)["id"]
     on(vps, done, "/close", "vitrine dev", status="faite", result="abc123")
     start(vps, "vitrine dev", role="vitrine cto", kind="info", subject="Pour info")
-    page = get(app_client, "/role/vitrine%20dev")
-    order = ["Nouvelles", "Pour info", "Maintenant", "Tâche &lt;1&gt;", "en cours", "Toute neuve", "à lire", "Plus tard", "Tâche &lt;2&gt;", "J&#x27;attends",
-             "On publie ?", "Relire", "Dernières clôtures", "Finie", "abc123"]
-    places = [page.index(one, page.index("Nouvelles")) for one in order]
-    assert places == sorted(places) and "<1>" not in page
-    # Tout s'ouvre d'ici : ce qui l'attend dans sa boîte, le reste à lire.
-    assert f'href="/boite/{asked}"' in page and all(f'href="/demande/{one}"' in page for one in (fresh, now_, later, done))
+    page = app_client.get("/api/roles/vitrine%20dev", headers=as_person()).json()
+    said = {name: [(one["subject"], one.get("who"), one.get("said")) for one in page[name]] for name in ("news", "waiting", "closed")}
+    assert said["news"] == [("Pour info", "vitrine cto", None)] and said["closed"] == [("Finie", "vitrine dev", "abc123")]
+    assert said["waiting"] == [("On publie ?", "personne", None), ("Relire", "vitrine seo", None)]
+    assert [one["id"] for one in page["now"]] == [now_, fresh] and [one["id"] for one in page["later"]] == [later]
+    assert page["closed"][0]["id"] == done and page["waiting"][0]["id"] == asked and page["stopped"] == []
+    # Sa fiche ne les redit pas.
+    assert "Pour info" not in get(app_client, "/role/vitrine%20dev")
 
 
 def test_a_project_page_shows_all_its_demands(app_client, machines):
@@ -210,14 +211,14 @@ def test_a_project_page_shows_all_its_demands(app_client, machines):
     done = start(vps, "vitrine dev", role="vitrine dev", subject="Finie", text=None)["id"]
     on(vps, done, "/close", "vitrine dev", status="faite", result="abc123")
     page = get(app_client, "/projet/vitrine")
-    page = page[page.index("<h2>Demandes</h2>"):]
-    order = ["5 ouvertes", "2 remontent", "Attendent ta réponse", "On publie ?", "P1", "Presse", "P3", "1 remonte", "Pas rangée",
-             "Vieille première", "Un jour", "revient le", "P1 · Now", "Presse", "GitHub ›", "Attendues d&#x27;ailleurs", "Ailleurs",
-             "Dernières closes", "Finie", "abc123"]
+    page = page[page.index('<div class="view view-taches">'):]
+    order = ["Ajouter une tâche", "Attendent ta réponse", "On publie ?", "À l'arrêt", "Presse", "urgent", "GitHub ›", "Vieille première", "Relancer", "À faire", "Pas rangée", "À une date", "Un jour",
+             "Attendues d&#x27;un autre groupe", "Ailleurs", "Fini récemment", "Finie", "abc123", '<div class="view view-equipe">', "Ajouter un agent",
+             '<div class="view view-but">', "Gérer le groupe"]
     at = 0
     for one in order:
         at = page.index(one, at) + len(one)
-    assert "Pas à nous" not in page and "/historique" not in page
+    assert "Pas à nous" not in page and "/historique" not in page and "P1" not in page
     for _ in range(15):
         on(vps, start(vps, "vitrine dev", role="vitrine dev", text=None)["id"], "/close", "vitrine dev", status="faite", result="x")
     assert 'href="/historique?voir=tout&amp;projet=vitrine"' in get(app_client, "/projet/vitrine")
@@ -260,7 +261,7 @@ def test_only_the_person_from_a_page_of_yah_manages(app_client, machines):
 def test_a_role_leads_a_crew_from_its_page(app_client, machines):
     vps = machines["serveur"]
     small_team(vps)
-    assert post(app_client, "/projet/vitrine/role", name="vitrine ui", manager="vitrine cto").status_code == 303
+    assert post(app_client, "/projet/vitrine/role", name="vitrine ui", team="vitrine").status_code == 303
     page = get(app_client, "/role/vitrine%20dev")
     choices = page[page.index('id="member"'):page.index("</select>", page.index('id="member"'))]
     # Ni lui, ni qui est au-dessus de lui, ni qui est déjà sous lui.
@@ -269,9 +270,76 @@ def test_a_role_leads_a_crew_from_its_page(app_client, machines):
     placed = post(app_client, "/role/vitrine%20dev/equipe", member="vitrine ui")
     assert placed.status_code == 303 and placed.headers["location"] == "/role/vitrine%20dev?ok=equipe"
     assert state(vps, "vitrine ui") == ("active", "vitrine", "vitrine dev")
-    assert "dirige 2 rôles" in get(app_client, "/role/vitrine%20dev")
+    assert "dirige 2 agents" in get(app_client, "/role/vitrine%20dev")
     loop = post(app_client, "/role/vitrine%20dev/equipe", member="vitrine cto")
     assert loop.status_code == 422 and "cycle" in loop.text
-    assert 'value="vitrine dev" selected' in get(app_client, "/projet/vitrine/role?manager=vitrine%20dev")
+    assert "Dans l'équipe de vitrine dev" in get(app_client, "/projet/vitrine/role?sous=vitrine%20dev")
+    assert post(app_client, "/projet/vitrine/role", name="vitrine essai", under="vitrine dev").status_code == 303
+    assert state(vps, "vitrine essai") == ("active", "vitrine", "vitrine dev")
     known = {one["role"]: one["manager"] for group in vps.call("GET", "/team").json()["groups"] for one in group["roles"]}
     assert known["vitrine ui"] == "vitrine dev" and known["vitrine cto"] is None
+
+
+def test_the_person_gives_a_task_to_an_agent_of_the_group(app_client, machines):
+    vps = machines["serveur"]
+    small_team(vps)
+    seat(vps, "autre", boss="autre cto")
+    given = post(app_client, "/projet/vitrine/tache", role="vitrine dev", text="Refaire <b>l'accueil</b>\nEn plus clair.")
+    assert (given.status_code, given.headers["location"]) == (303, "/projet/vitrine?ok=tache")
+    page = get(app_client, "/projet/vitrine")
+    assert "Refaire &lt;b&gt;l&#x27;accueil&lt;/b&gt;" in page and "<b>l'accueil" not in page
+    # Refusée, elle reste dans le champ ; un agent d'un autre groupe se choisit depuis le sien.
+    for role, status in (("autre cto", 422), ("inconnu", 404)):
+        late = post(app_client, "/projet/vitrine/tache", role=role, text="Garde-moi")
+        assert late.status_code == status and ">Garde-moi</textarea>" in late.text
+    assert post(app_client, "/projet/vitrine/tache", role="vitrine dev", text=" ").status_code == 422
+
+
+def test_a_stopped_agent_is_shown_first_in_its_group(app_client, machines):
+    vps = machines["serveur"]
+    small_team(vps)
+    one, other = (start(vps, "vitrine dev", role="vitrine dev", subject=said, text=None)["id"] for said in ("Arrêtée", "Ensuite"))
+    publish(vps, session("vitrine dev", group="vitrine", state="idle", stateAt=now() - 3_600_000))
+    page = get(app_client, "/projet/vitrine")
+    assert page.index("À l'arrêt") < page.index("Arrêtée") < page.index(f'action="/demande/{one}/relancer"') < page.index("À faire") < page.index("Ensuite")
+    assert f"/demande/{other}/relancer" not in page
+    # La carte du groupe dit la même chose.
+    group = next(each for each in app_client.get("/api/team", headers=as_person()).json()["projects"] if each["name"] == "vitrine")
+    assert (group["tasks"], group["stopped"]) == (2, 1)
+
+
+def test_a_group_says_what_it_is_for(app_client, machines):
+    vps = machines["serveur"]
+    small_team(vps)
+    assert text(vps, "/projects/vitrine/brief", "# vitrine\n\nVendre en ligne\ndès janvier.\n\nLe reste.", by="vitrine cto").status_code < 300
+    group = next(each for each in app_client.get("/api/team", headers=as_person()).json()["projects"] if each["name"] == "vitrine")
+    assert group["about"] == "Vendre en ligne dès janvier."
+
+
+def test_the_person_picks_the_colour_of_a_group(app_client, machines):
+    vps = machines["serveur"]
+    small_team(vps)
+    assert "<h1>vitrine</h1>" in get(app_client, "/projet/vitrine")
+    picked = post(app_client, "/projet/vitrine/couleur", color="violet")
+    assert (picked.status_code, picked.headers["location"]) == (303, "/projet/vitrine?ok=couleur&voir=but")
+    page = get(app_client, "/projet/vitrine")
+    assert '<h1 style="color: var(--g-violet)">vitrine</h1>' in page and 'value="violet" aria-pressed="true"' in page and page.count('aria-pressed="true"') == 1
+    assert text(vps, "/projects/vitrine/brief", "# vitrine\nUn site.", by="vitrine cto").status_code < 300
+    assert 'style="color: var(--g-violet)">vitrine</a>' in get(app_client, "/edit")
+    assert next(one for one in app_client.get("/api/team", headers=as_person()).json()["projects"] if one["name"] == "vitrine")["color"] == "violet"
+    wrong = post(app_client, "/projet/vitrine/couleur", color='red"><b>')
+    assert wrong.status_code == 422 and "<b>&" not in wrong.text and 'red">' not in wrong.text
+    assert app_client.post("/projet/vitrine/couleur", data={"color": "rose"}, headers={"Origin": "https://ailleurs.test"}).status_code == 403
+    assert post(app_client, "/projet/vitrine/couleur", color="").status_code == 303
+    assert "<h1>vitrine</h1>" in get(app_client, "/projet/vitrine")
+
+
+def test_every_colour_has_its_two_values():
+    from yah.projects import COLORS
+    from yah.ui import CSS
+    with open("site/src/app.css") as file:
+        site = file.read()
+    for one in COLORS:
+        for css in (CSS, site):
+            assert css.count(f"--g-{one}: #") == 2
+        assert [part.split(";")[0] for part in CSS.split(f"--g-{one}: ")[1:]] == [part.split(";")[0] for part in site.split(f"--g-{one}: ")[1:]]

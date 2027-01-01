@@ -31,6 +31,8 @@ async def is_known(socket: WebSocket, machine: str) -> bool:
     """Ce jeton est-il celui de cette machine ?"""
     try:
         name, role_key = await run_in_threadpool(bearer_of, socket, socket.headers.get("authorization", ""), None)
+        if not await run_in_threadpool(socket.app.state.entry.still, socket):
+            return False
     except HTTPException:
         return False
     return name == machine and role_key is None

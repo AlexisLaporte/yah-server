@@ -1,3 +1,4 @@
+import { TaskLink } from '@/components/task/TaskLink'
 import { type Role, useWrite } from '@/api/queries'
 import { deliverySaid, shortNumber } from '@/lib/roles'
 import { Composer } from './Composer'
@@ -8,7 +9,7 @@ export function WriteTo({ role }: { role: Role }) {
   if (!role.isKnown) return null
   return (
     <>
-      {write.data && <p role="status" className="px-4 pb-2 text-[13px] text-mute lg:px-6">Envoyé : c'est la tâche <a href={`/demande/${write.data.id}`} className="font-semibold underline">{shortNumber(write.data.id)}</a>. La réponse arrivera dans ta boîte.</p>}
+      {write.data && <p role="status" className="px-4 pb-2 text-[13px] text-mute lg:px-6">Envoyé : c'est la tâche <TaskLink id={write.data.id} className="font-semibold underline">{shortNumber(write.data.id)}</TaskLink>. La réponse arrivera dans « Pour moi ».</p>}
       <Composer key={role.name} place={role.name} label={`Écrire à ${role.name}`} hint={deliverySaid(role)} isBusy={write.isPending} error={write.error} onSend={text => write.mutateAsync(text)} />
     </>
   )

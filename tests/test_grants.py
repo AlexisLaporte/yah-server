@@ -2,6 +2,7 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
+from yah.db import migrate
 from yah import cli, grants
 from conftest import make_app
 
@@ -51,3 +52,18 @@ def test_every_table_declares_its_rights(database):
         conn.execute("CREATE TABLE nouvelle (a int)")
         with pytest.raises(RuntimeError, match="nouvelle"):
             grants.apply(conn, "yah_app")
+
+
+def test_an_earlier_version_comes_back_on_a_newer_base(database, app_client):
+    with psycopg.connect(database, autocommit=True) as conn:
+        conn.execute("CREATE TABLE nouvelle (a int, b int)")
+        conn.execute("GRANT SELECT, INSERT (a) ON nouvelle TO yah_app")
+        # Une table inconnue sans migration plus récente : un oubli, refusé ; une ancienne, d'un autre nom, n'y change rien.
+        conn.execute("INSERT INTO schema_migrations (name) VALUES ('2020-01-01-0000_ancienne.sql')")
+        with pytest.raises(RuntimeError, match="nouvelle"):
+            migrate(conn, "yah_app")
+        assert app_client.get("/health").status_code == 503
+        conn.execute("INSERT INTO schema_migrations (name) VALUES ('2099-01-01-0000_nouvelle.sql')")
+        assert migrate(conn, "yah_app") == []
+        assert app_client.get("/health").status_code == 200
+        assert conn.execute("SELECT has_any_column_privilege('yah_app', 'nouvelle', 'SELECT, INSERT')").fetchone()[0] is False

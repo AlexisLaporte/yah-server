@@ -21,16 +21,30 @@ from pywebpush import WebPushException, webpush
 
 from . import delivery, settings, threads
 from .rules import PERSON
+from .space import here
 
 log = logging.getLogger("yah.push")
 TTL = 24 * 3600
+# L'appareil se reconnaît à l'empreinte de son adresse d'envoi : elle seule sort de yah.
+ID = "encode(sha256(convert_to(endpoint, 'UTF8')), 'hex')"
+
+
+def devices(conn) -> list[dict]:
+    """Les appareils inscrits, le plus récent d'abord. `is_refused` : son dernier envoi n'est pas parti."""
+    return conn.execute(f"""SELECT {ID} AS id, label, created_at, last_sent_at, last_error IS NOT NULL AS is_refused FROM push_subscriptions
+                            ORDER BY created_at DESC""").fetchall()
+
+
+def forget(conn, endpoint: str | None = None, id: str | None = None) -> int:
+    """Par son adresse, depuis l'appareil lui-même ; par son empreinte, depuis un autre."""
+    return conn.execute(f"DELETE FROM push_subscriptions WHERE endpoint = %s OR {ID} = %s", (endpoint, id)).rowcount
 
 
 def payload(one: dict) -> dict:
     """Ce que l'appareil affiche de cette demande (son en-tête) : son auteur en titre, son sujet en
     corps ; un toucher l'ouvre dans la boîte."""
     return {"title": f"{'Bloqué' if one['blocking'] else 'Demande'} · {one['author'] or 'sans rôle'}", "body": one["subject"],
-            "url": f"/boite/{one['id']}", "tag": f"yah-{one['id']}"}
+            "url": f"{here().prefix}/boite/{one['id']}", "tag": f"yah{here().prefix}-{one['id']}"}
 
 
 class Push:
@@ -95,10 +109,12 @@ class Push:
         désormais la personne part sur ses appareils, hors pause, sans retenir la réponse au geste."""
         if self.vapid is None or not threads.is_asked(one) or one["last"]["author"] == PERSON:
             return
+        # Avant de changer de fil d'exécution : l'adresse dépend de l'organisation où l'on est.
+        message = payload(one)
 
         def work() -> None:
             with pool.connection() as conn:
                 if delivery.load(conn)["paused_at"] is not None:
                     return
-            self.deliver(pool, payload(one))
+            self.deliver(pool, message)
         self.spawn(work)

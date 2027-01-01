@@ -51,6 +51,11 @@ def admitted(request: Request) -> None:
     request.app.state.entry.admit(request)
 
 
+def served(request: Request) -> None:
+    """Un fichier du site : à une personne connectée ou à une machine admise, il ne porte rien de personne."""
+    request.app.state.entry.serve(request)
+
+
 def address_of(request: Request) -> str:
     """Le réseau d'où vient la requête, celui que dit le relais de confiance (FORWARDED_ALLOW_IPS, lu par uvicorn)."""
     return network(request.client.host if request.client else "")
@@ -70,32 +75,38 @@ def bearer_of(request: Request, authorization: str = Header(default=""), passed:
     scheme, _, token = authorization.partition(" ")
     if scheme.lower() != "bearer" or not token:
         raise HTTPException(401, "jeton attendu : Authorization: Bearer <jeton>")
-    digest, address = token_digest(token), address_of(request)
-    known: dict[bytes, Held] = request.app.state.tokens
-    held = known.get(digest)
-    if held is None or time.monotonic() >= held.until or held.address not in (None, address):
+    found = held(request.app, token, address_of(request))
+    return found.name, found.role_key
+
+
+def held(app, token: str, address: str) -> Held:
+    """Le jeton d'une machine ou d'un agent, présenté depuis ce réseau ; 401 ou 403 sinon."""
+    digest = token_digest(token)
+    known: dict[bytes, Held] = app.state.tokens
+    found = known.get(digest)
+    if found is None or time.monotonic() >= found.until or found.address not in (None, address):
         # Un jeton fini n'est plus présenté : sans ce ménage, il resterait en mémoire.
         for one, old in list(known.items()):
             if time.monotonic() >= old.until:
                 known.pop(one, None)
-        held = recognized(request, digest, address)
-        known[digest] = held
-    return held.name, held.role_key
+        found = recognized(app, digest, address)
+        known[digest] = found
+    return found
 
 
-def recognized(request: Request, digest: bytes, address: str) -> Held:
+def recognized(app, digest: bytes, address: str) -> Held:
     now = time.monotonic()
-    with request.app.state.pool.connection() as conn:
+    with app.state.pool.connection() as conn:
         # Une machine dont une clé a été approuvée, même révoquée depuis, n'entre plus par son jeton durable.
         row = conn.execute("""SELECT name, role_key FROM machines m WHERE token_sha256 = %s AND revoked_at IS NULL
                               AND NOT EXISTS (SELECT 1 FROM machine_keys k WHERE k.machine = m.name)""", (digest,)).fetchone()
-        if row is not None:
+        if row is not None and app.state.entry.takes_durable:
             return Held(row["name"], row["role_key"], now + TOKEN_TTL_S, None)
         # Un jeton court (keys.py) finit à l'heure dite, et ne sert que d'où sa machine a le droit de parler.
         key = keys.holder(conn, digest)
         is_allowed = key is not None and keys.noted(conn, key, address)
     if key is None:
-        request.app.state.tokens.pop(digest, None)
+        app.state.tokens.pop(digest, None)
         raise HTTPException(401, "jeton inconnu ou révoqué")
     if not is_allowed:
         raise HTTPException(403, f"« {key['machine']} » n'a pas le droit de parler de ce réseau")

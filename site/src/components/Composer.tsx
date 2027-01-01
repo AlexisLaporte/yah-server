@@ -1,4 +1,5 @@
 import { type KeyboardEvent, useEffect, useId, useState } from 'react'
+import { PLACE } from '@/lib/place'
 import { Button } from './ui/button'
 import { Up } from './ui/icons'
 
@@ -6,7 +7,8 @@ import { Up } from './ui/icons'
 export function Composer({ place, label, hint, isBusy, error, onSend }: {
   place: string; label: string; hint: string; isBusy: boolean; error: Error | null; onSend: (text: string) => Promise<unknown>
 }) {
-  const key = `yah:${place}`, hintId = useId()
+  // Avec l'organisation : un texte commencé dans l'une ne réapparaît pas dans l'autre.
+  const key = `yah:${PLACE && `${PLACE}:`}${place}`, hintId = useId()
   const [text, setText] = useState(() => sessionStorage.getItem(key) ?? '')
   useEffect(() => {
     if (text) sessionStorage.setItem(key, text)

@@ -11,7 +11,8 @@ DESCRIPTION = (
     "doute pas vu (tell). Affiché dans un bandeau au-dessus de son invite et sur sa page /boite (téléphone compris) jusqu'à "
     "ce qu'elle y réponde, d'un côté ou de l'autre ; sa réponse t'arrive comme un tour. Une question ne se pose qu'une fois "
     ": about, une clé stable de son sujet, fait refuser par yah une seconde question ouverte sur le même sujet. Urgent, ou "
-    "tu ne peux plus avancer sans elle : AskUserQuestion. Tes tâches : l'outil task. Pour une autre session : l'outil send. "
+    "tu ne peux plus avancer sans elle : AskUserQuestion. Demande l'accord pour maintenant : ne propose un autre jour que si un tiers l'impose. Une tâche qui "
+    "attend sa réponse : l'outil task, update, when, avec le numéro de la question. Tes tâches : l'outil task. Pour une autre session : l'outil send. "
     "close : retirer une question qui n'a plus lieu d'être ; list : ce qui l'attend de toi.")
 PARAMETERS = {
     "action": {"type": "string", "enum": ["ask", "tell", "close", "list"], "description": "Défaut : list"},

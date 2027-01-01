@@ -5,6 +5,9 @@ import uuid
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
+from psycopg.rows import dict_row
+from yah import idempotency
+from yah.recall import Clock
 
 from conftest import actor, make_app, quoted, seat, sid
 
@@ -223,7 +226,7 @@ def test_a_manager_acts_for_the_roles_under_it(crew):
     assert on(laptop, number, role="chief beta", method="PATCH", queue="now").status_code == 403
     # Le rangement d'un manager se voit chez le porteur, pas chez l'auteur.
     ranked = on(laptop, number, role="chief alpha", method="PATCH", queue="later").json()
-    assert unread(ranked)["yah client"] == 2 and unread(ranked)["chief beta"] == 0 and ranked["last"]["kind"] == "rangee"
+    assert unread(ranked)["yah client"] == 1 and unread(ranked)["chief beta"] == 0 and ranked["last"]["kind"] == "rangee"
     assert views(laptop, "yah client") == {"news": [], "now": [], "later": [number], "waiting": []}
     passed = on(laptop, number, role="yah cto", method="PATCH", assignee="yah cto").json()
     assert (passed["assignee"], passed["queue"], passed["last"]["kind"]) == ("yah cto", "now", "passee")
@@ -296,16 +299,19 @@ def test_only_the_person_settles_what_she_carries(crew):
     assert on(vps, other, "/close", status="abandonnee", result="Sans objet").json()["status"] == "abandonnee"
 
 
-def test_the_band_answers_where_the_question_was_asked(crew):
+def test_the_band_answers_the_session_that_speaks_to_her(crew):
+    """Née sur serveur, confiée à la personne depuis le portable : la session qui lui parle est sur le portable, et son bandeau seul répond."""
     laptop, vps = crew["portable"], crew["serveur"]
-    number = start(vps, "yah client", role="chief beta")["id"]
-    passed = on(laptop, number, role="yah client", method="PATCH", assignee="personne").json()["last"]["id"]
-    # Née sur serveur, passée depuis le portable : aucun des deux bandeaux ne vaut la personne, la page seule.
-    for machine in (vps, laptop):
-        assert on(machine, number, "/close", None, headers=BAND, status="faite", result="oui", upTo=passed).status_code == 403
-    own = start(laptop, "yah client")["id"]
-    passed = on(laptop, own, role="yah client", method="PATCH", assignee="personne").json()["last"]["id"]
-    assert on(laptop, own, "/close", None, headers=BAND, status="faite", result="oui", upTo=passed).json()["status"] == "faite"
+
+    def close(machine, number, seen):
+        return on(machine, number, "/close", None, headers=BAND, status="faite", result="oui", upTo=seen)
+    for opener in (vps, laptop):
+        number = start(opener, "yah client", role="chief beta")["id"]
+        # Tant qu'aucune session ne la lui confie, elle n'est pas à elle.
+        assert close(laptop, number, number).status_code == 403
+        passed = on(laptop, number, role="yah client", method="PATCH", assignee="personne").json()["last"]["id"]
+        assert close(vps, number, passed).status_code == 403
+        assert close(laptop, number, passed).json()["status"] == "faite"
 
 
 def test_the_band_answers_and_never_arranges(crew):
@@ -436,6 +442,19 @@ def test_a_replayed_write_happens_once(crew):
                 choice=0).status_code == 400
     found = call(laptop, "GET", f"/threads?ids={first['id']},{asked}").json()["threads"]
     assert [len(one["messages"]) for one in found] == [2, 2]
+
+
+def test_two_writes_never_wait_on_an_old_key(machines, app_client, database, app_database):
+    """Une clé périmée ne fait pas attendre une écriture sur une autre : l'horloge seule les efface."""
+    state = app_client.app.state
+    with psycopg.connect(database, autocommit=True) as owner:
+        owner.execute("INSERT INTO idempotency_keys (machine, key, request_hash, response, at) VALUES ('portable', %s, '', '{}', now() - interval '8 days')", (uuid.uuid4(),))
+        with psycopg.connect(app_database, row_factory=dict_row) as one, psycopg.connect(app_database, row_factory=dict_row) as other:
+            other.execute("SET LOCAL lock_timeout = '1s'")
+            for conn in (one, other):
+                assert idempotency.replayed(conn, "portable", str(uuid.uuid4()), b"") is None
+        Clock(state.pool, state.marks).tick()
+        assert owner.execute("SELECT count(*) FROM idempotency_keys").fetchone()[0] == 0
 
 
 def test_shapes_are_checked(crew):

@@ -1,0 +1,1 @@
+var e=`yah:inviter:`,t=()=>Object.keys(sessionStorage).filter(t=>t.startsWith(e)).forEach(e=>sessionStorage.removeItem(e));export{t as n,e as t};

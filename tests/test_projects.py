@@ -39,6 +39,27 @@ def test_the_folder_has_a_fixed_form_and_belongs_to_the_managers(machines):
     assert unsigned.status_code == 400
 
 
+def test_a_group_has_one_color_everywhere(machines):
+    vps = machines["serveur"]
+    seat(vps, "jardin", "jardin ui", boss="jardin coo")
+    assert found(vps, "/projects/jardin")["color"] is None
+    before, centre = found(vps, "/projects/jardin"), {"Yah-Surface": "centre"}
+
+    def paint(color, group="jardin", **by):
+        return vps.call("PUT", f"/projects/{group}/color", json={"color": color}, **by)
+
+    assert paint("violet", headers=centre).json()["color"] == "violet"
+    (one,) = found(vps, f"/projects?since={before['seq']}")["projects"]
+    assert (one["color"], one["version"]) == ("violet", before["version"])
+    assert {group["group"]: group["color"] for group in found(vps, "/team")["groups"]}["jardin"] == "violet"
+    # Une autre écriture du groupe la garde ; un rôle la change aussi, et null la retire.
+    assert project(vps, "jardin", by="jardin coo", folder="/data/jardin").json()["color"] == "violet"
+    assert paint("sable", role="jardin ui", session=sid()).json()["color"] == "sable"
+    assert paint(None, headers=centre).json()["color"] is None
+    for refused, code in ((paint("citron", headers=centre), 422), (paint("rose", "inconnu", headers=centre), 404), (paint("rose", "_", headers=centre), 409), (paint("rose"), 400)):
+        assert refused.status_code == code, refused.text
+
+
 def test_the_brief_is_kept_as_written(machines):
     vps = machines["serveur"]
     seat(vps, "jardin", "jardin ui", boss="jardin coo")

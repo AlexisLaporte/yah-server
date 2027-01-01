@@ -46,6 +46,11 @@ def key(name: str) -> str:
     return unicodedata.normalize("NFC", name).lower()
 
 
+# Avec un refus, ce que l'application doit en faire : mener à la connexion, ou dire que c'est déjà ainsi. La phrase, elle, est pour la personne.
+REASON = "Yah-Reason"
+RECENT, ALREADY = {REASON: "connexion-recente"}, {REASON: "deja"}
+
+
 class Refused(ValueError):
     """Une donnée qui n'a pas la forme attendue : répondue 422 avec ce message."""
 

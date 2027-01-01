@@ -33,6 +33,10 @@ def begin(conn) -> None:
     lock(conn, LOCK)
 
 
+# Une phrase de yah sur qui suit la demande, avec un nom ou un groupe : qui n'a que cette tâche ne la lit pas (humans.texts).
+CREW = {"crew": True}
+
+
 def say(conn, thread_id: int, who: Speaker, kind: str, text: str | None = None, choice: int | None = None,
         detail: dict | None = None, number: int | None = None, joins: bool = True) -> int:
     """Ajoute un message ou un geste au fil ; qui le fait en devient participant, sauf `joins` faux."""
@@ -52,12 +56,21 @@ def join(conn, thread_id: int, actor_key: str, up_to: int) -> None:
                  (thread_id, actor_key, up_to))
 
 
+def tell_awaited(conn, thread_id: int) -> None:
+    """La demande que celle-ci attend prend un nouveau repère : son en-tête dit combien elle en bloque."""
+    conn.execute("UPDATE threads SET seq = nextval('yah_seq') WHERE status = 'ouverte' AND id = (SELECT starts_after FROM threads WHERE id = %s)", (thread_id,))
+
+
 def touch(conn, thread_id: int, sets: str = "", params: tuple = (), is_new_version: bool = False) -> None:
     """Un nouveau repère, aussi pour la demande dont il est une étape : son en-tête la montre. Un geste qui change l'état
     du fil lui donne aussi une nouvelle version."""
     version = ", version = version + 1" if is_new_version else ""
+    if "starts_after" in sets:
+        tell_awaited(conn, thread_id)
     conn.execute(f"UPDATE threads SET seq = nextval('yah_seq'), changed_at = now(){version}{sets and ', ' + sets} WHERE id = %s",
                  (*params, thread_id))
+    if "starts_after" in sets:
+        tell_awaited(conn, thread_id)
     conn.execute("UPDATE threads SET seq = nextval('yah_seq') WHERE id = (SELECT part_of FROM threads WHERE id = %s)", (thread_id,))
 
 

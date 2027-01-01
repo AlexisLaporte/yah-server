@@ -14,19 +14,27 @@ from .actors import Chart
 from .rules import PERSON, ms
 
 # Ce qui compte comme non lu par `r.actor_key` dans le fil `t` : ce qu'un autre a écrit après son
-# dernier message lu. Un rangement ne regarde que le porteur ; et la personne, d'une demande qu'elle a
+# dernier message lu. Un rangement ne regarde que le porteur, et ne lui demande rien s'il vient d'un autre rôle, sauf s'il met
+# la demande en « maintenant » ou lui donne l'étoile de la personne : sa file le montre déjà. Et la personne, d'une demande qu'elle a
 # tapée à l'invite, a déjà lu la réponse à l'écran : seul un message l'atteint, pas une clôture.
 # Une étape finie par son porteur ne s'annonce pas : l'ensemble la montre (steps.py) ; sauf si elle bloquait quelqu'un.
+# Un message qui dit à qui il s'adresse n'est à lire que pour eux ; les autres le lisent en ouvrant la demande.
+# Close, ce que yah y a écrit de lui-même (rappels, étapes) n'a plus rien à dire ; ce qu'un acteur y a écrit, si.
 # Une question qu'on lui retire sans qu'elle y ait écrit n'a plus rien à lui dire.
 UNREAD = f"""m.thread_id = t.id AND m.id > r.message_id AND m.author_key IS DISTINCT FROM r.actor_key
-            AND (m.kind <> 'rangee' OR r.actor_key = t.assignee_key)
+            AND (m.kind <> 'rangee' OR (r.actor_key = t.assignee_key AND (m.author_key IS NULL OR m.author_key = '{PERSON}'
+                                       OR m.detail->>'queue' = 'now' OR m.detail ? 'starred')))
             AND (m.kind <> 'faite' OR t.part_of IS NULL OR t.blocking OR m.author_key IS DISTINCT FROM t.assignee_key)
+            AND (m.channel NOT IN ('rappel', 'etapes') OR t.closed_at IS NULL)
+            AND (m.detail->'for' IS NULL OR m.detail->'for' ? r.actor_key)
             AND (m.kind = 'message' OR t.channel <> 'invite' OR r.actor_key IS DISTINCT FROM t.author_key)
             AND (r.actor_key = '{PERSON}' AND t.assignee_key = '{PERSON}' AND t.status = 'abandonnee'
                      AND NOT EXISTS (SELECT 1 FROM thread_messages said
                                      WHERE said.thread_id = t.id AND said.author_key = '{PERSON}')) IS NOT TRUE"""
+# Ce qui fait une nouvelle : une relance se dit d'une ligne et ne se lit pas ; elle ne reste pas en nouvelles.
+NEW = f"{UNREAD} AND NOT coalesce(m.detail ? 'nudge', false)"
 # La boîte de la personne : elle n'a pas de files, ses demandes ouvertes y restent jusqu'à sa réponse.
-BOXED = f"t.status = 'ouverte' AND t.assignee_key = '{PERSON}'"
+BOXED = f"t.status = 'ouverte' AND t.assignee_key = '{PERSON}' AND t.starts_after IS NULL"
 # Une demande que son porteur n'a encore jamais lue.
 UNOPENED = """EXISTS (SELECT 1 FROM thread_reads carrier WHERE carrier.thread_id = t.id AND carrier.actor_key = t.assignee_key
                               AND carrier.message_id < t.id)"""
@@ -36,19 +44,23 @@ ARRIVED = f"(t.queue IS NOT NULL AND {UNOPENED})"
 AWAITED = "(part_of IS NULL OR blocking)"
 NAMES = """LEFT JOIN actors author ON author.name_key = t.author_key
          LEFT JOIN actors dest ON dest.name_key = t.dest_key
-         LEFT JOIN actors assignee ON assignee.name_key = t.assignee_key"""
+         LEFT JOIN actors assignee ON assignee.name_key = t.assignee_key
+         LEFT JOIN actors partner ON partner.name_key = t.partner_key"""
 HEADERS = f"""
-    SELECT t.*, author.name AS author_name, dest.name AS dest_name, assignee.name AS assignee_name,
+    SELECT t.*, author.name AS author_name, dest.name AS dest_name, assignee.name AS assignee_name, partner.name AS partner_name,
+           assignee.kind AS assignee_kind, partner.kind AS partner_kind,
            (SELECT jsonb_build_object('id', m.id, 'kind', m.kind, 'author', a.name, 'channel', m.channel,
-                                      'at', floor(extract(epoch FROM m.at) * 1000)::bigint)
+                                      'isNudge', coalesce(m.detail ? 'nudge', false),
+                                      'why', CASE WHEN m.channel = 'etapes' THEN m.detail->>'why' END, 'at', floor(extract(epoch FROM m.at) * 1000)::bigint)
             FROM thread_messages m LEFT JOIN actors a ON a.name_key = m.author_key
             WHERE m.thread_id = t.id ORDER BY m.id DESC LIMIT 1) AS last,
-           (SELECT jsonb_agg(jsonb_build_object('actor', a.name, 'upTo', r.message_id, 'unread',
-                                                (SELECT count(*) FROM thread_messages m WHERE {UNREAD}))
-                             ORDER BY r.actor_key)
-            FROM thread_reads r JOIN actors a ON a.name_key = r.actor_key WHERE r.thread_id = t.id) AS readers,
+           (SELECT jsonb_agg(jsonb_build_object('actor', a.name, 'upTo', r.message_id, 'unread', news.unread, 'addressed', news.addressed) ORDER BY r.actor_key)
+            FROM thread_reads r JOIN actors a ON a.name_key = r.actor_key
+            CROSS JOIN LATERAL (SELECT count(*) AS unread, count(*) FILTER (WHERE m.author_key = '{PERSON}' AND m.detail->'for' ? r.actor_key) > 0 AS addressed
+                                FROM thread_messages m WHERE {UNREAD}) news WHERE r.thread_id = t.id) AS readers,
            (SELECT jsonb_build_object('id', w.id, 'subject', w.subject, 'assignee', a.name)
             FROM threads w JOIN actors a ON a.name_key = w.assignee_key WHERE w.id = t.part_of) AS whole,
+           (SELECT count(*) FROM threads b WHERE b.starts_after = t.id AND b.status = 'ouverte') AS blocks,
            (SELECT jsonb_agg(jsonb_build_object('id', s.id, 'subject', s.subject, 'assignee', a.name, 'status', s.status, 'queue', s.queue,
                                                 'startsAfter', s.starts_after, 'blocking', s.blocking, 'due', s.due,
                                                 'isToRead', s.status = 'ouverte' AND s.starts_after IS NULL AND EXISTS (
@@ -72,12 +84,28 @@ def day_of(day: datetime.date | None) -> str | None:
     return day and day.isoformat()
 
 
+def author_of(row: dict) -> str | None:
+    """Ce que yah écrit lui-même, depuis une de ses pages, est signé de lui ; une session sans rôle, elle, n'a pas de nom."""
+    return row["author_name"] or ("yah" if row["author_key"] is None and row["channel"] == "page" else None)
+
+
+def duty(row: dict) -> tuple[str | None, str | None]:
+    """Qui répond d'une demande, et à qui elle est déléguée. À deux avec un humain, il en répond ; sinon, qui l'a demandée. Déléguée à personne : son responsable la fait."""
+    if row["assignee_key"] is None:
+        return None, None
+    pair = [(row[f"{side}_name"], row[f"{side}_kind"]) for side in ("assignee", "partner") if row[f"{side}_key"] is not None]
+    human = next((name for name, kind in pair if kind != "role"), None) if len(pair) == 2 else None
+    responsible = human or author_of(row) or row["assignee_name"]
+    return responsible, next((name for name, _ in pair if name != responsible), None)
+
+
 def header(row: dict) -> dict:
     """Un fil sans ses corps."""
+    responsible, delegate = duty(row)
     return {
         "id": row["id"], "seq": row["seq"], "version": row["version"], "kind": row["kind"],
-        "subject": row["subject"], "author": row["author_name"], "channel": row["channel"], "to": destination(row),
-        "assignee": row["assignee_name"], "status": row["status"], "queue": row["queue"], "rank": row["rank"],
+        "subject": row["subject"], "author": author_of(row), "channel": row["channel"], "to": destination(row),
+        "assignee": row["assignee_name"], "partner": row["partner_name"], "responsible": responsible, "delegate": delegate, "status": row["status"], "queue": row["queue"], "rank": row["rank"],
         "starred": row["starred"],
         "priority": row["priority"], "blocking": row["blocking"], "due": day_of(row["due"]),
         "reminders": [day_of(one) for one in row["reminders"]], "returnsOn": day_of(agenda.returns_on(row)),
@@ -87,7 +115,7 @@ def header(row: dict) -> dict:
         "at": ms(row["created_at"]), "changedAt": ms(row["changed_at"]),
         "closedAt": None if row["closed_at"] is None else ms(row["closed_at"]),
         "last": row["last"], "readers": row["readers"] or [],
-        "partOf": row["whole"], "startsAfter": row["starts_after"], "steps": row["steps"] or [],
+        "partOf": row["whole"], "startsAfter": row["starts_after"], "blocks": row["blocks"], "steps": row["steps"] or [],
     }
 
 
@@ -115,13 +143,15 @@ def missing(number: int) -> HTTPException:
 def messages(conn, thread_ids: list[int]) -> dict[int, list[dict]]:
     found: dict[int, list[dict]] = {number: [] for number in thread_ids}
     for row in conn.execute(
-            """SELECT m.*, a.name AS author_name FROM thread_messages m LEFT JOIN actors a ON a.name_key = m.author_key
+            """SELECT m.*, a.name AS author_name,
+                      (SELECT array_agg(named.name ORDER BY named.name_key) FROM actors named WHERE m.detail->'for' ? named.name_key) AS to_names
+               FROM thread_messages m LEFT JOIN actors a ON a.name_key = m.author_key
                WHERE m.thread_id = ANY(%s) ORDER BY m.id""", (thread_ids,)).fetchall():
         found[row["thread_id"]].append({
-            "id": row["id"], "kind": row["kind"], "author": row["author_name"], "channel": row["channel"],
+            "id": row["id"], "kind": row["kind"], "author": author_of(row), "channel": row["channel"],
             # Le sub Access d'un geste de la page n'a rien à faire chez une session.
             "machine": row["machine"], "session": row["session"] if row["machine"] else None, "text": row["text"], "choice": row["choice"],
-            "detail": row["detail"], "at": ms(row["at"])})
+            "detail": row["detail"], "to": row["to_names"] or [], "at": ms(row["at"])})
     return found
 
 
@@ -173,21 +203,25 @@ def views(conn, actor_key: str) -> dict:
     aussi dans les nouvelles, sans la sortir de sa file ; jamais lue, elle n'est que dans sa file."""
     news = select(conn, f"""(t.assignee_key = %s AND {BOXED})
                             OR (EXISTS (SELECT 1 FROM thread_reads r, thread_messages m
-                                        WHERE r.thread_id = t.id AND r.actor_key = %s AND {UNREAD})
+                                        WHERE r.thread_id = t.id AND r.actor_key = %s AND {NEW})
                                 AND NOT (t.assignee_key IS NOT DISTINCT FROM %s AND {ARRIVED}))""",
                   (actor_key, actor_key, actor_key), "t.id")
     mine = select(conn, "t.assignee_key = %s AND t.queue IS NOT NULL", (actor_key,), IN_QUEUE)
     waiting = select(conn, f"""t.status = 'ouverte' AND ((t.author_key = %s AND t.assignee_key <> %s AND {AWAITED})
-                                                       OR (t.assignee_key = %s AND t.owner IS NOT NULL))""",
-                     (actor_key, actor_key, actor_key), "t.id")
+                                                       OR t.partner_key = %s OR (t.assignee_key = %s AND t.owner IS NOT NULL))""",
+                     (actor_key, actor_key, actor_key, actor_key), "t.id")
     return {"news": [header(row) for row in news],
             "now": [header(row) for row in mine if row["queue"] == "now"],
             "later": [header(row) for row in mine if row["queue"] == "later"],
             "waiting": [header(row) for row in waiting]}
 
 
-# Ce qui attend la personne : les demandes qu'elle porte, et ce qu'elle n'a pas lu.
-FOR_PERSON = f"""((t.assignee_key = '{PERSON}' AND t.status = 'ouverte')
+# Ce qui attend la personne : les demandes qu'elle porte, sauf celles qui en attendent une autre, et ce qu'elle n'a pas lu. Une demande qui a son jour (`reminders`, gestures.put_off) n'attend
+# rien d'elle avant : elle est annoncée une fois, comme un message, puis se tait jusque-là.
+ASKED = f"t.assignee_key = '{PERSON}' AND t.status = 'ouverte' AND t.reminders = '{{}}' AND t.starts_after IS NULL"
+# Qui attend sa réponse : l'agent qui porte la demande avec elle et lui a passé le tour, sinon celui qui l'a écrite.
+ASKING = "coalesce((SELECT a.name_key FROM actors a WHERE a.name_key = t.partner_key AND a.kind = 'role'), t.author_key)"
+FOR_PERSON = f"""(({ASKED})
                   OR EXISTS (SELECT 1 FROM thread_reads r, thread_messages m
                              WHERE r.thread_id = t.id AND r.actor_key = '{PERSON}' AND {UNREAD}))"""
 
@@ -197,13 +231,24 @@ def for_person(conn) -> list[dict]:
     return [header(row) for row in select(conn, FOR_PERSON, (), "t.id")]
 
 
-def count_for_person(conn) -> int:
-    return conn.execute(f"SELECT count(*) AS n FROM threads t WHERE {FOR_PERSON}").fetchone()["n"]
+def count_asked(conn) -> int:
+    """Combien de demandes attendent la personne (is_asked)."""
+    return conn.execute(f"SELECT count(*) AS n FROM threads t WHERE {ASKED}").fetchone()["n"]
+
+
+def put_off(conn) -> list[dict]:
+    """Les en-têtes de ce qu'elle porte et qui a son jour, le plus proche d'abord."""
+    return [header(row) for row in select(conn, f"t.assignee_key = '{PERSON}' AND t.status = 'ouverte' AND t.reminders <> '{{}}'", (), "t.reminders[1], t.id")]
+
+
+def is_hers(one: dict) -> bool:
+    """Cet en-tête est une demande ouverte que porte la personne."""
+    return one["status"] == "ouverte" and one["assignee"] == PERSON
 
 
 def is_asked(one: dict) -> bool:
-    """Cet en-tête est une demande ouverte que porte la personne."""
-    return one["status"] == "ouverte" and one["assignee"] == PERSON
+    """Elle attend la personne : elle la porte, son jour, si elle en a un, est venu, et ce qu'elle attendait est clos."""
+    return is_hers(one) and not one["reminders"] and one["startsAfter"] is None
 
 
 NOTHING = {"now": None, "urgent": {"count": 0, "first": None}}
@@ -231,26 +276,29 @@ def brief(row: dict) -> dict:
 
 
 def tally(conn) -> dict[str | None, dict]:
-    """Par acteur : combien de fils dans chacune de ses vues, sa demande en cours, ce qu'il a à faire d'abord, ce
-    qu'il attend de la personne, et combien de demandes le bloquent (`held`). Sous None, ce qu'attend un auteur sans rôle."""
+    """Par acteur : combien de fils dans chacune de ses vues (`infos` : ceux des nouvelles qui ne demandent rien), sa demande en cours, ce qu'il a à faire d'abord, ce
+    qu'il attend de la personne aujourd'hui (ASKED), et combien de demandes le bloquent (`held`). Sous None, ce qu'attend un auteur sans rôle."""
     rows = conn.execute(f"""
         WITH live AS (SELECT * FROM threads WHERE status = 'ouverte'),
         places (actor, place, id) AS (
             SELECT t.assignee_key, 'news', t.id FROM live t WHERE {BOXED}
             UNION SELECT r.actor_key, 'news', t.id FROM thread_reads r JOIN threads t ON t.id = r.thread_id
-                  WHERE EXISTS (SELECT 1 FROM thread_messages m WHERE {UNREAD})
+                  WHERE EXISTS (SELECT 1 FROM thread_messages m WHERE {NEW})
                         AND NOT (t.assignee_key IS NOT DISTINCT FROM r.actor_key AND {ARRIVED})
+            UNION SELECT r.actor_key, 'infos', t.id FROM thread_reads r JOIN threads t ON t.id = r.thread_id
+                  WHERE t.kind = 'info' AND EXISTS (SELECT 1 FROM thread_messages m WHERE {UNREAD})
             UNION SELECT assignee_key, queue, id FROM live WHERE queue IS NOT NULL
             UNION SELECT author_key, 'waiting', id FROM live WHERE author_key <> assignee_key AND {AWAITED}
             UNION SELECT assignee_key, 'waiting', id FROM live WHERE owner IS NOT NULL
+            UNION SELECT partner_key, 'waiting', id FROM live WHERE partner_key IS NOT NULL
             UNION SELECT author_key, 'held', id FROM live WHERE author_key <> assignee_key AND blocking
-            UNION SELECT author_key, 'asked', id FROM live WHERE assignee_key = %(person)s
-            UNION SELECT author_key, 'blocked', id FROM live WHERE assignee_key = %(person)s AND blocking)
+            UNION SELECT {ASKING}, 'asked', t.id FROM live t WHERE {ASKED}
+            UNION SELECT {ASKING}, 'blocked', t.id FROM live t WHERE {ASKED} AND t.blocking)
         SELECT p.actor, {', '.join(f"count(*) FILTER (WHERE p.place = '{one}') AS {one}_n"
-                                          for one in ('news', 'now', 'later', 'waiting', 'held', 'asked', 'blocked'))}
-        FROM places p GROUP BY p.actor""", {"person": PERSON}).fetchall()
+                                          for one in ('news', 'infos', 'now', 'later', 'waiting', 'held', 'asked', 'blocked'))}
+        FROM places p GROUP BY p.actor""").fetchall()
     work = in_hand(conn)
-    return {row["actor"]: {**work.get(row["actor"], NOTHING), "counts": {one: row[f"{one}_n"] for one in ("news", "now", "later", "waiting")},
+    return {row["actor"]: {**work.get(row["actor"], NOTHING), "counts": {one: row[f"{one}_n"] for one in ("news", "infos", "now", "later", "waiting")},
                            "waitsPerson": {"open": row["asked_n"], "blocking": row["blocked_n"]}, "held": row["held_n"]} for row in rows}
 
 

@@ -183,3 +183,20 @@ def test_known_secrets_are_masked():
         assert "motdepasse" not in said and "abc" not in said
     plain = "3 tests passés · tâche-suivante · https://github.com/a/b"
     assert masked(plain) == plain
+
+
+def test_the_team_says_whether_the_live_program_of_a_machine_is_on(app_client, machines):
+    vps = machines["serveur"]
+    def told(**more):
+        sent = vps.call("PUT", "/machines/serveur/sessions", json={"sessions": [], **more})
+        found = vps.call("GET", "/team").json()["machines"]
+        return sent.status_code, next(one["live"] for one in found if one["machine"] == "serveur")
+    assert told() == (200, None)
+    on = {"active": True, "allowed": True}
+    assert told(live=on) == (200, {**on, "linked": False})
+    with app_client.websocket_connect(ROUTE, headers=vps.headers()) as socket:
+        socket.receive_json()
+        assert told(live=on) == (200, {**on, "linked": True})
+    # Des états, rien de ce qui est ouvert ; une machine qui n'en dit plus rien n'en garde pas.
+    assert told(live={**on, "groups": ["jardin"]})[0] == 422
+    assert told() == (200, None)

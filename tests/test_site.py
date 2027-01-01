@@ -9,7 +9,7 @@ from test_equipe import as_person
 from test_sessions import publish, session
 from yah.direct import Link, Viewer
 from yah.live import changes
-from yah.routes.site import APP
+from yah.routes.shell import APP
 
 
 @pytest.fixture
@@ -119,3 +119,14 @@ def test_the_live_stream_says_what_moved_then_ends():
             marks.values = {"threads": 2}
         return said
     assert anyio.run(run) == ["retry: 3000\n\n", 'data: ["threads"]\n\n', ": là\n\n"]
+
+
+def test_an_unknown_address_is_a_page_in_a_browser_and_json_elsewhere(app_client):
+    browser = {**as_person(), "Accept": "text/html,application/xhtml+xml"}
+    for path in ("/nexiste/pas", "/role/inconnu<b>"):
+        answer = app_client.get(path, headers=browser)
+        assert answer.status_code == 404 and "Cette page n'existe pas" in answer.text and 'href="/a-faire"' in answer.text, path
+        assert "<b>" not in answer.text and "Content-Security-Policy" in answer.headers
+    assert app_client.get("/nexiste/pas", headers=as_person()).json() == {"detail": "Not Found"}
+    # Une page qui se refuse pour une autre raison garde sa réponse.
+    assert app_client.get("/taches", headers={"Accept": "text/html"}).status_code in (401, 403)

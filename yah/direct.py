@@ -17,6 +17,8 @@ from .mask import masked
 
 COLOURS = re.compile(r"\x1b\[[0-9;:]*m")
 CONTROLS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+# Avant de montrer un état, l'accès est revérifié s'il ne l'a pas été depuis ce temps.
+RECHECK_S = 3.0
 # Sans rien à dire pendant BEAT_S, un signe garde la connexion ouverte, et l'on revérifie qui regarde.
 BEAT_S, LIFE_S = 20.0, 600.0
 
@@ -191,16 +193,16 @@ class Direct:
             checked = clock()
             while clock() < end:
                 viewer.moved.clear()
+                if clock() - checked >= min(beat, RECHECK_S):
+                    checked = clock()
+                    if not await is_allowed():
+                        return
                 if said := viewer.next(self.state(key)):
                     yield said
                 try:
                     await asyncio.wait_for(viewer.moved.wait(), beat)
                 except TimeoutError:
                     yield ": là\n\n"
-                if clock() - checked >= beat:
-                    checked = clock()
-                    if not await is_allowed():
-                        return
         finally:
             left = self.viewers[key]
             left.discard(viewer)

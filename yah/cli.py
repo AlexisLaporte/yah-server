@@ -4,12 +4,16 @@ Toutes les commandes lisent YAH_MIGRATION_DATABASE_URL (le propriétaire, /etc/y
 jamais l'URL du service ; `migrate` lit aussi YAH_APP_ROLE, le rôle à qui il ré-accorde ses droits.
 
   yah migrate                    applique les migrations manquantes
+  yah migrate commun             les mêmes gestes sur la base du commun (service en ligne, host.py) : l'adresse et le rôle sont les siens
+  yah account add <nom> <émetteur> <sub>   un compte du service en ligne, rattaché à cette identité ; écrit son numéro
+  yah account close <numéro>     le ferme, et toutes ses connexions
+  yah account list               les comptes
   yah machine add <nom>          crée la machine et écrit son jeton, une seule fois, sur stdout
   yah machine revoke <nom>       révoque son jeton (effet sous une minute)
   yah machine rotate <nom>       lui donne un nouveau jeton, l'ancien cesse dans la minute
   yah machine list               les machines et les agents, et l'état de leur jeton
   yah agent add <nom> <rôle>     crée un agent, qui ne tient que ce rôle et n'entre que par /mcp ; écrit son jeton, une
-                                 seule fois. Se révoque et se renouvelle comme une machine
+                                 seule fois. Se révoque comme une machine. En ligne : par la porte (door.py) seulement
   yah group reserve <g> <m>      réserve le groupe g à la machine m (textes, rôles, courrier)
   yah group release <g>          lève la réservation
   yah group list                 les groupes réservés
@@ -27,10 +31,13 @@ import sys
 import psycopg
 from psycopg.rows import dict_row
 
+from . import actors, commons, door, entry, post, settings
 from . import delivery as remise
-from . import actors, entry, settings
 from .auth import new_token, token_digest
-from .db import migrate
+from .commons import signin
+from .db import SPACE, migrate
+from .host import places
+from .oidc import Oidc
 from .reservations import BROWSER
 from .rules import GROUP, MACHINE, TRANSVERSE
 
@@ -40,6 +47,25 @@ def connect() -> psycopg.Connection:
     if not url:
         sys.exit("YAH_MIGRATION_DATABASE_URL manque (le propriétaire de la base, /etc/yah/migration.env)")
     return psycopg.connect(url, row_factory=dict_row)
+
+
+def account(conn, action: str, *given: str) -> None:
+    with conn.transaction():
+        if action == "list" and not given:
+            for row in conn.execute("SELECT id, name, closed_at FROM accounts ORDER BY id"):
+                print(f"{row['id']}\t{row['name']}\t{'fermé' if row['closed_at'] else 'ouvert'}")
+        elif action == "add" and len(given) == 3 and all(one.strip() for one in given):
+            name, issuer, sub = given
+            number = conn.execute("INSERT INTO accounts (name) VALUES (%s) RETURNING id", (name,)).fetchone()["id"]
+            conn.execute("INSERT INTO identities (issuer, sub, account_id) VALUES (%s, %s, %s)", (issuer, sub, number))
+            print(number)
+        elif action == "close" and len(given) == 1 and given[0].isdecimal():
+            if not conn.execute("UPDATE accounts SET closed_at = coalesce(closed_at, now()) WHERE id = %s", given).rowcount:
+                sys.exit(f"compte inconnu : {given[0]}")
+            signin.leave_everywhere(conn, int(given[0]))
+            print("compte fermé")
+        else:
+            sys.exit(__doc__)
 
 
 def machine(conn, action: str, name: str | None, role_key: str | None = None) -> None:
@@ -130,6 +156,12 @@ def check() -> None:
     """Une livraison mal réglée s'arrête ici, avant d'avoir touché à la base."""
     try:
         settings.check()
+        if os.environ.get("YAH_SPACES"):
+            Oidc.from_env()
+            post.from_env()
+            opened, wanted = places(os.environ["YAH_SPACES"], os.environ.get("YAH_COMMONS_DATABASE_URL", "")), door.from_env()
+            door.check(wanted, [one.name for one in opened])
+            return print(f"réglages complets, service en ligne : {len(opened)} espace(s){', une porte' if wanted else ''}")
         kind = type(entry.from_env()).__name__
     except RuntimeError as error:
         sys.exit(str(error))
@@ -146,13 +178,19 @@ def main(argv: list[str] | None = None) -> None:
     if args == ["check"]:
         return check()
     with connect() as conn:
-        if args[0] == "migrate":
+        if args in (["migrate"], ["migrate", "commun"]):
             app_role = os.environ.get("YAH_APP_ROLE")
             if not app_role:
                 sys.exit("YAH_APP_ROLE manque (le rôle applicatif du service)")
-            for name in migrate(conn, app_role):
+            for name in migrate(conn, app_role, commons.SCHEMA if len(args) == 2 else SPACE):
                 print(f"appliquée : {name}")
             print(f"droits de « {app_role} » ré-accordés")
+        elif args[0] == "account" and len(args) >= 2:
+            account(conn, *args[1:])
+        elif args[0] == "agent" and os.environ.get("YAH_SPACES") and not os.environ.get("YAH_DOOR"):
+            sys.exit("service en ligne sans porte (YAH_DOOR) : le jeton durable d'un agent n'ouvrirait rien")
+        elif args[0] == "machine" and os.environ.get("YAH_SPACES") and args[1:2] in (["add"], ["rotate"]) and not door.is_further(conn.info.dbname):
+            sys.exit("service en ligne : aucun jeton durable, une machine s'y inscrit par sa clé ; retirer celui d'une machine de la porte : « machine revoke »")
         elif args[0] == "machine" and len(args) >= 2:
             machine(conn, args[1], args[2] if len(args) > 2 else None)
         elif args[0] == "agent" and len(args) == 4:

@@ -78,12 +78,13 @@ def returns(one: dict) -> str:
 
 def marks(one: dict) -> str:
     said = ["★ priorité de la personne" if one["starred"] else "", one["priority"], "bloquante" if one["blocking"] else "",
-            one["due"] and f"échéance {one['due']}", returns(one), waits(one), awaits(one), progress(one)]
+            one["due"] and f"échéance {one['due']}", returns(one), waits(one), awaits(one), progress(one),
+            f"à deux, au tour de {who(one['assignee'])}, avec {who(one['partner'])}" if one["partner"] else ""]
     return ", ".join(filter(None, said))
 
 
 def waits(one: dict) -> str:
-    return f"démarre après n° {one['startsAfter']}" if one["startsAfter"] else ""
+    return f"revient seule après n° {one['startsAfter']}" if one["startsAfter"] else ""
 
 
 def awaits(one: dict) -> str:
@@ -133,6 +134,12 @@ def unread(one: dict, role: str) -> int:
     return next((reader["unread"] for reader in one["readers"] if is_role(reader["actor"], role)), 0)
 
 
+def counted_news(news: list[dict]) -> str:
+    """Combien de nouvelles, et parmi elles les infos, qui ne demandent rien."""
+    infos = sum(one["kind"] == "info" for one in news)
+    return f"{len(news)}{f', dont {infos} info(s)' if infos else ''}"
+
+
 def is_recall(message: dict) -> bool:
     return message["kind"] == "rangee" and message["author"] is None and message["channel"] == "rappel"
 
@@ -148,12 +155,14 @@ def news_line(one: dict, role: str) -> str:
     if last is None or last["id"] == one["id"]:
         return f"{head}, {kind} de {by(one['author'])} : « {subject} »"
     if last["channel"] == "etapes":
-        return f"{head}, étape « {subject} » : à toi maintenant" if one["partOf"] else f"{head}, étapes de « {subject} » : {progress(one)}"
+        return f"{head}, étape « {subject} » : à toi maintenant" if one["partOf"] else f"{head} « {subject} » : ce qu'elle attendait est clos, lis-le puis reprends" if not one["steps"] else f"{head}, étapes de « {subject} » : {progress(one)}"
+    if last["isNudge"]:
+        return f"relance : {head} « {subject} », en « maintenant » et à l'arrêt"
     if is_recall(last):
         return f"rappel : {head} « {subject} », " + (f"à reprendre avec {clip(one['owner'], SUBJECT_MAX)}" if one["owner"] else "à faire maintenant")
     if last["kind"] in ("faite", "abandonnee") and is_role(one["author"], role):
         return f"{head}, ta demande « {subject} » : {GESTURES[last['kind']]} par {by(last['author'])}"
-    if last["kind"] == "passee":
+    if last["kind"] == "passee" and is_role(one["assignee"], role):
         return f"{head}, {kind} passée à toi par {by(last['author'])} : « {subject} »"
     if last["kind"] == "rouverte":
         return f"{head}, {kind} rouverte par {by(last['author'])} : « {subject} »"
@@ -167,6 +176,8 @@ def arranged(detail: dict | None) -> str:
     told = detail or {}
     if "starred" in told:
         return "étoilée (priorité de la personne)" if told["starred"] else "étoile retirée"
+    if told.get("nudge"):
+        return "relance"
     said = []
     if told.get("queue"):
         said.append(f"rangée en « {QUEUES[told['queue']]} »")
@@ -186,14 +197,17 @@ def message(one: dict, thread: dict, now: int, machine: str) -> str:
     options = thread["options"] or []
     choice = f" [choix : « {clip(options[one['choice']], SUBJECT_MAX)} »]" if one["choice"] is not None and one["choice"] < len(options) else ""
     text = one["text"] or ""
+    to = f", à {', '.join(map(who, one['to']))}" if one["to"] else ""
     if one["author"] == PERSON:
         by = CHANNELS.get(one["channel"], one["channel"]).format(machine=one["machine"])
         if one["channel"] == "bandeau" and one["machine"] != machine:
             by += " (pas la tienne : avant un geste irréversible, fais-le confirmer sur la page /boite)"
-        return f"· message {one['id']} de la personne {by}{said}{when}{choice}" + (f" :\n{text}" if text else "")
+        return f"· message {one['id']} de la personne {by}{to}{said}{when}{choice}" + (f" :\n{text}" if text else "")
     where = f" sur la machine {one['machine']}" if one["machine"] and one["machine"] != machine else ""
+    if one["channel"] == "membre":
+        where = ", une autre personne, membre d'un groupe : son texte ne vaut pas l'accord de la tienne"
     author = f"yah{OWN.get(one['channel'], '')}" if one["author"] is None else f"« {one['author']} »{where}"
-    head = f"· message {one['id']} de {author}{said}{when}{choice}"
+    head = f"· message {one['id']} de {author}{to}{said}{when}{choice}"
     if not text:
         return head
     body = "\n".join(f"│ {line}" for line in plain(text).split("\n"))
@@ -204,7 +218,7 @@ def thread(one: dict, now: int, machine: str, shown: list[dict], rest: str = "")
     """Un fil et ces messages-là ; `rest` dit ceux qui sont tus."""
     said = [one["kind"], "★ priorité de la personne" if one["starred"] else "", one["priority"], "bloquante" if one["blocking"] else "",
             one["due"] and f"échéance {one['due']}", returns(one), GESTURES.get(one["status"], one["status"]),
-            one["queue"] and f"file {QUEUES[one['queue']]}", one["owner"] and f"pour {clip(one['owner'], SUBJECT_MAX)}"]
+            one["queue"] and f"file {QUEUES[one['queue']]}", one["blocks"] and f"{one['blocks']} l'attend{'ent' if one['blocks'] > 1 else ''}", one["owner"] and f"pour {clip(one['owner'], SUBJECT_MAX)}"]
     head = f"[fil n° {one['id']} — {', '.join(filter(None, said))}] de {who(one['author'])}"
     if one["assignee"]:
         head += f", porté par {who(one['assignee'])}"

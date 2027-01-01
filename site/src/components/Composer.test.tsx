@@ -17,5 +17,6 @@ test('envoyé, le champ se vide ; refusé, le texte reste et survit à un rechar
   expect(field().value).toBe('Bonjour')
   fireEvent.click(screen.getByLabelText('Envoyer'))
   await waitFor(() => expect(field().value).toBe(''))
-  expect(sessionStorage.length).toBe(0)
+  // Le champ se vide à l'écran juste avant que ce qui en était gardé s'efface.
+  await waitFor(() => expect(sessionStorage.length).toBe(0))
 })

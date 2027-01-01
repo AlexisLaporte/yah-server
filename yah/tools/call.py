@@ -11,7 +11,7 @@ from functools import cached_property
 
 from fastapi import HTTPException
 
-from .. import actors, gestures, threads
+from .. import actors, gestures, humans, threads
 from ..auth import Author
 from ..rules import Refused, is_line
 from .words import SUBJECT_MAX, clip, named
@@ -53,7 +53,9 @@ def reason(error: HTTPException | Refused) -> str:
 
 @dataclass
 class Call:
-    """L'appel, dans sa transaction. `is_confirmed` : la personne a dit oui à la `question` ; `is_agent` : un agent sans l'extension. Ce qu'il laisse : `touched`, les
+    """L'appel, dans sa transaction. `is_confirmed` : la personne a dit oui à la `question` ; `is_agent` : un agent sans l'extension ;
+    `propose` : préparer une demande à une autre personne (commons/links.py), seulement dans le service en ligne, comme
+    `share` : agir dans les projets partagés (commons/shared.py). Ce qu'il laisse : `touched`, les
     en-têtes des fils changés ou lus ; `arrived`, ceux des demandes arrivées chez quelqu'un ; `families`, les repères à
     relire (marks.py) ; `then`, ce que l'extension fait ensuite sur sa machine."""
     conn: object
@@ -61,11 +63,15 @@ class Call:
     now: int
     is_confirmed: bool = False
     is_agent: bool = False
+    propose: Callable[..., str] | None = None
+    share: Callable[[Callable], str] | None = None
     question: Question | None = None
     touched: dict[int, dict] = field(default_factory=dict)
     arrived: list[dict] = field(default_factory=list)
     families: set[str] = field(default_factory=set)
     then: dict = field(default_factory=dict)
+    # Les humains d'un groupe qui lisent ce que cet appel a écrit.
+    read_by: set[str] = field(default_factory=set)
 
     @property
     def role(self) -> str:
@@ -103,10 +109,12 @@ class Call:
 
     def gesture(self, what: str, work: Callable[[gestures.Speaker], dict], arrives: bool = False) -> dict:
         """Un geste sur un fil ; rend son en-tête. `arrives` : la demande arrive chez quelqu'un, peut-être la personne."""
+        before = humans.last_word(self.conn)
         with told(what):
             one = threads.header(work(self.speaker))
         self.touched[one["id"]] = one
         self.families.add("threads")
+        self.read_by |= set(humans.readers(self.conn, one, before))
         if arrives:
             self.arrived.append(one)
         return one

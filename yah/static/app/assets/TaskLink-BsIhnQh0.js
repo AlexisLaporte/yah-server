@@ -1,0 +1,1 @@
+import{C as e,D as t,V as n,b as r}from"./index-TtOth2TF.js";var i=n();function a({id:n,old:a=`demande`,className:o,children:s}){return e()?i.jsx(t,{to:`/taches/${n}`,className:o,children:s}):i.jsx(`a`,{href:r(`/${a}/${n}`),className:o,children:s})}export{a as t};

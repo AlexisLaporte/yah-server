@@ -19,6 +19,11 @@ class Space:
     timezone: ZoneInfo | None = None
     # Les réglages de la personne en vigueur (preferences.Known), lus de sa base.
     preferences: Any = None
+    # Devant toute adresse qui y mène d'ailleurs, un e-mail ou une alerte : le même numéro désigne une autre tâche dans une autre organisation. Vide pour la première
+    # d'une personne.
+    prefix: str = ""
+    # Son identifiant, lu de sa base au démarrage : il reste le même si le nom change.
+    id: str = ""
 
 
 _here: ContextVar[Space] = ContextVar("yah_space", default=Space())

@@ -38,9 +38,9 @@ def test_the_team_shows_roles_where_they_run_and_what_waits(app_client, machines
 
 
 def test_old_addresses_lead_to_the_team(app_client):
-    for path in ("/", "/etat"):
+    for path, page in (("/", "/a-faire"), ("/etat", "/equipe")):
         answer = app_client.get(path, follow_redirects=False)
-        assert answer.status_code == 303 and answer.headers["location"] == "/equipe"
+        assert answer.status_code == 303 and answer.headers["location"] == page
 
 
 def test_a_session_waits_only_for_a_real_question(app_client, machines):
@@ -78,6 +78,6 @@ def test_every_demand_shows_its_number(app_client, machines):
     def shown(one):
         return f'title="n° {one}">n° {str(one)[-3:]}</span>'
 
-    for page, one in (("/projet/harness", ours), ("/role/yah%20cto", ours), (f"/demande/{ours}", ours),
-                      ("/boite", asked), (f"/boite/{asked}", asked)):
+    for page, one in (("/projet/harness", ours), (f"/demande/{ours}", ours),
+                      (f"/boite/{asked}", asked)):
         assert shown(one) in app_client.get(page, headers=as_person()).text, page

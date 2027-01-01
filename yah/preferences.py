@@ -37,6 +37,8 @@ class Rules(BaseModel):
     restMinutes: int = Field(10, ge=1, le=1440)
     # Une info entre sessions ouvre un tour chez qui la reçoit ; sinon, elle attend son prochain tour.
     infoWakes: bool = False
+    # Une session au repos avec du travail à faire maintenant est relancée (nudges.py) : à la personne de le vouloir.
+    nudges: bool = False
     # L'écran en direct s'arrête seul après ces minutes.
     screenMinutes: int = Field(30, ge=1, le=60)
 

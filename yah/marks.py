@@ -1,7 +1,7 @@
 """Les repères de changement, gardés en mémoire pour répondre 304 sans toucher à la base.
 
 Chaque écriture prend un numéro dans la séquence yah_seq. Un repère est le plus grand
-numéro d'une famille (textes, rôles, sessions, fils). Le processus le relève
+numéro d'une famille (textes, rôles, sessions, ouvertures, fils). Le processus le relève
 lui-même à chaque écriture ; il le relit en base au plus toutes les REFRESH_S secondes,
 pour voir aussi ce qu'un autre processus aurait écrit.
 """
@@ -15,6 +15,7 @@ QUERIES = {
     "actors": "SELECT coalesce(max(seq), 0) AS mark FROM actors",
     "projects": "SELECT coalesce(max(seq), 0) AS mark FROM projects",
     "sessions": "SELECT coalesce(max(seq), 0) AS mark FROM session_snapshots",
+    "openings": "SELECT coalesce(max(seq), 0) AS mark FROM openings",
     "threads": "SELECT coalesce(max(seq), 0) AS mark FROM threads",
 }
 

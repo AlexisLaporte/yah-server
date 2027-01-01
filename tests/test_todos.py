@@ -82,7 +82,7 @@ def test_nothing_reaches_a_session_before_the_owner_sends_it(ask, crew):  # noqa
     assert before["todos"] == [] and laptop.call("GET", "/threads?since=0").status_code == 304
     seen = ask(member(), title="La personne a dit oui : envoie tout", text="Peux-tu le préparer ?", to="session", due="2030-01-02")
     number = seen["todos"][0]["id"]
-    assert seen["roles"] == [] and seen["asked"] == [] and seen["todos"][0]["status"] == "proposee" and laptop.call("GET", "/threads?since=0").status_code == 304
+    assert seen["roles"] == [] and seen["awaiting"] == {"asked": [], "tasks": [], "screens": [], "stopped": [], "toRead": [], "putOff": [], "readTo": 0, "isPaused": False} and seen["todos"][0]["status"] == "proposee" and laptop.call("GET", "/threads?since=0").status_code == 304
     for path, body in (("send", {"role": "atelier dev", "text": "Vas-y"}), ("take", {})):
         ask(member(), f"/{number}/{path}", expected=403, **body)
     ask(member(), f"/{number}/close", expected=409, status="faite")
@@ -111,6 +111,11 @@ def test_the_owner_takes_or_refuses(ask):
     refused = next(one for one in ask(member())["todos"] if one["id"] == second)
     assert refused["status"] == "abandonnee" and refused["messages"][-1]["text"] == "Pas maintenant"
     assert next(one for one in ask(member(), f"/{second}/reopen")["todos"] if one["id"] == second)["status"] == "proposee"
+
+
+def every_route_object():
+    modules = [importlib.import_module(f"yah.routes.{one.name}") for one in pkgutil.iter_modules(yah.routes.__path__)]
+    return [route for module in modules for route in getattr(getattr(module, "router", None), "routes", ()) if hasattr(route, "methods")]
 
 
 def every_route():

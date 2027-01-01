@@ -12,4 +12,6 @@ router = APIRouter()
 @router.get("/team")
 def read(request: Request, _: str = Depends(machine_of)) -> dict:
     with request.app.state.pool.connection() as conn:
-        return team(conn)
+        found = team(conn)
+    linked = request.app.state.direct.links
+    return {**found, "machines": [{**one, "live": one["live"] and {**one["live"], "linked": one["machine"] in linked}} for one in found["machines"]]}

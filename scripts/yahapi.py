@@ -8,6 +8,7 @@
 import json
 import os
 import sys
+import uuid
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -18,6 +19,15 @@ def env(name: str) -> str:
     if not value:
         sys.exit(f"{name} manque")
     return value
+
+
+def from_machine(role: str, path: str = "~/.config/yah/client.json") -> None:
+    """Pour un programme de ce rôle, lancé sur sa machine : la connexion est celle que l'extension y garde déjà, lue ici et montrée nulle part. Il n'a donc pas de
+    jeton à lui. Ce qu'il écrit porte un identifiant fixe, qui n'est celui d'aucune session."""
+    with open(os.path.expanduser(path)) as file:
+        kept = json.load(file)
+    os.environ.update(YAH_URL=kept["url"], YAH_TOKEN=kept["token"], CF_ACCESS_CLIENT_ID=kept["accessId"], CF_ACCESS_CLIENT_SECRET=kept["accessSecret"],
+                      YAH_ROLE=role, YAH_SESSION=str(uuid.uuid5(uuid.NAMESPACE_URL, f"yah:programme:{role}")))
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):

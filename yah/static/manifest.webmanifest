@@ -3,7 +3,7 @@
   "short_name": "yah",
   "description": "L'équipe de sessions Claude Code : ce qui travaille, où, et ce qui t'attend.",
   "lang": "fr",
-  "start_url": "/equipe",
+  "start_url": "/a-faire",
   "scope": "/",
   "display": "standalone",
   "background_color": "#ffffff",

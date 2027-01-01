@@ -35,7 +35,7 @@ def test_a_client_opens_then_lists_the_tools(agent):
     listed = {one["name"]: one["inputSchema"]["properties"] for one in agent("tools/list").json()["result"]["tools"]}
     assert set(listed) == {"send", "role", "task", "ask"}
     # Un agent lit les rôles et les textes ; il ne les change pas.
-    assert set(listed["role"]) == {"search", "read", "tasks", "etat", "model"}
+    assert set(listed["role"]) == {"search", "read", "tasks", "etat", "model", "equipe"}
 
 
 def test_an_unknown_method_and_a_notification(agent):
@@ -91,7 +91,7 @@ def test_an_agent_changes_neither_cards_nor_roles(agent, machines):
     text(machines["portable"], "/actors/yah%20codex/card", "# yah codex\nRôle : tu relis.\n")
     read, _ = said(agent("tools/call", {"name": "role", "arguments": {"read": "yah codex"}}))
     assert "tu relis" in read and "Pour la changer" not in read
-    for arguments in ({"archive": "yah codex"}, {"edit": "yah cto", "old_text": "a", "new_text": "b"}, {"write": "studio/brief", "text": "x"}):
+    for arguments in ({"archive": "yah codex"}, {"edit": "yah cto", "old_text": "a", "new_text": "b"}, {"write": "vitrail/brief", "text": "x"}):
         answer, is_refused = said(agent("tools/call", {"name": "role", "arguments": arguments}))
         assert is_refused and "Paramètre inconnu pour l'outil role" in answer
     assert machines["portable"].call("GET", "/actors/yah%20codex").json()["status"] == "active"

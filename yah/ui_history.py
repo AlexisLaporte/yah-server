@@ -13,7 +13,7 @@ from .ui_boite import STATUS_LABELS, gesture_of
 from .ui_demands import demand_link, excerpt
 
 # Dans l'adresse : la famille de l'API, et son nom. « tout » les réunit.
-FAMILIES = {"roles": ("roles", "Entre les rôles"), "toi": ("person", "Avec toi"), "soi": ("self", "Tâches d'un rôle"), "tout": (None, "Tout")}
+FAMILIES = {"tout": (None, "Tout"), "roles": ("roles", "Entre agents"), "toi": ("person", "Avec toi"), "soi": ("self", "Tâches d'un agent")}
 STATES = {"faite": "Faites", "abandonnee": "Abandonnées"}
 RESULT, MESSAGE, AROUND = 220, 900, 90
 WEEKDAYS = ("lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche")
@@ -33,7 +33,7 @@ STYLE = """
 .past summary { justify-content: flex-start; align-items: baseline; gap: 16px; padding: 10px 0; }
 .past .hour { flex: none; width: 56px; color: var(--mute); font-variant-numeric: tabular-nums; }
 .past .what { display: flex; flex-direction: column; gap: 1px; min-width: 0; overflow-wrap: anywhere; }
-.past .what b { font-size: 15px; line-height: 1.35; font-weight: 600; }
+.past .deed { font-size: 15px; line-height: 1.4; } .past .deed b { font-weight: 600; }
 .exchange { margin: 0 0 12px 72px; padding: 12px 16px; border-radius: 8px; background: var(--card); display: flex; flex-direction: column; gap: 10px; }
 .exchange div div { white-space: pre-wrap; overflow-wrap: anywhere; }
 .byproject a { display: flex; justify-content: space-between; align-items: center; min-height: 40px; padding: 0 12px; margin: 0 -12px;
@@ -49,7 +49,7 @@ STYLE = """
 class Asked:
     """Ce que dit l'adresse de la page."""
     q: str = ""
-    family: str = "roles"
+    family: str = "tout"
     group: str = ""
     role: str = ""
     status: str = ""
@@ -57,7 +57,7 @@ class Asked:
 
 
 def address(asked: Asked) -> str:
-    given = (("q", asked.q), ("voir", "" if asked.family == "roles" else asked.family), ("projet", asked.group), ("role", asked.role),
+    given = (("q", asked.q), ("voir", "" if asked.family == "tout" else asked.family), ("projet", asked.group), ("role", asked.role),
              ("etat", asked.status), ("avant", asked.before))
     query = urllib.parse.urlencode([(name, value) for name, value in given if value])
     return f"/historique?{query}" if query else "/historique"
@@ -105,15 +105,27 @@ def sent_to(one: dict) -> str:
     to = one["to"] or {}
     if one["assignee"]:
         return actor(one["assignee"])
-    return "tous" if "all" in to else f"projet {group_label(to['group'])}" if "group" in to else actor(to.get("actor"))
+    return "tous" if "all" in to else f"tout le groupe {group_label(to['group'])}" if "group" in to else actor(to.get("actor"))
 
 
-def ended(one: dict) -> str:
+def deed(one: dict) -> tuple[str, str]:
+    """Qui a agi, et ce qu'il a fait ; le sujet suit."""
     if one["kind"] == "info":
-        return "info"
-    if one["assignee"] == PERSON and one["status"] == "faite":
-        return "répondue"
-    return f"{STATUS_LABELS[one['status']]} en {span((one['closedAt'] - one['at']) / 1000)}"
+        return one["author"], f"écrit à {sent_to(one)}"
+    by = next((message["author"] or "yah" for message in reversed(one["messages"]) if message["kind"] in STATUS_LABELS), one["assignee"])
+    if one["status"] == "faite":
+        return by, f"répondu à {actor(one['author'])}" if one["assignee"] == PERSON else "fini"
+    return by, "renoncé à" if by == one["assignee"] else "retiré"
+
+
+def about(one: dict) -> str:
+    """Où, pour qui, en combien de temps."""
+    said = [] if one["home"] is None else [group_label(one["home"])]
+    if one["kind"] == "demande":
+        if one["author"] != one["assignee"] and one["assignee"] != PERSON:
+            said.append(f"demandé par {actor(one['author'])}")
+        said.append(f"en {span((one['closedAt'] - one['at']) / 1000)}")
+    return " · ".join(said)
 
 
 def exchange(one: dict, wanted: re.Pattern | None) -> str:
@@ -126,12 +138,15 @@ def exchange(one: dict, wanted: re.Pattern | None) -> str:
 
 
 def line(one: dict, wanted: re.Pattern | None) -> str:
-    who = actor(one["author"]) if one["author"] == one["assignee"] else f"{actor(one['author'])} → {sent_to(one)}"
+    who, done = deed(one)
+    name, has = ("Tu", "as") if who == PERSON else (actor(who), "a")
+    if done == "écrit à toi":
+        has, done = "t'a", "écrit"
     hour = datetime.fromtimestamp(placed(one) / 1000, settings.timezone()).strftime("%H:%M")
     result = passage(one, wanted)
-    return (f'<li><details><summary><span class="hour">{hour}</span><span class="what"><b>{marked(one["subject"], wanted)}</b>'
+    return (f'<li><details><summary><span class="hour">{hour}</span><span class="what"><span class="deed"><b>{marked(name, wanted)}</b> {esc(has)} {marked(done, wanted)} « {marked(one["subject"], wanted)} »</span>'
             f'{f"<span>{marked(result, wanted)}</span>" if result and result != one["subject"] else ""}'
-            f'<span class="small muted">{marked(who, wanted)} · {esc(ended(one))} · {number(one)}</span></span></summary>'
+            f'<span class="small muted">{"".join(f"{marked(part, wanted)} · " for part in (about(one),) if part)}{number(one)}</span></span></summary>'
             f'{exchange(one, wanted)}</details></li>')
 
 
@@ -171,12 +186,12 @@ def filters(asked: Asked, tally: dict, groups: list[str]) -> str:
         current = ' aria-current="page"' if name == asked.family else ""
         pills += f'<a class="pill" href="{esc(address(replace(first, family=name)))}"{current}>{esc(label)} <span title="aujourd\'hui">{counted(n)}</span></a>'
     kept = "".join(f'<input type="hidden" name="{name}" value="{esc(value)}">' for name, value in
-                   (("voir", "" if asked.family == "roles" else asked.family), ("role", asked.role)) if value)
+                   (("voir", "" if asked.family == "tout" else asked.family), ("role", asked.role)) if value)
     of_role = (f'<p class="small" style="margin: 0">Seulement « {esc(asked.role)} » · '
-               f'<a href="{esc(address(replace(first, role="")))}"><u>tous les rôles</u></a></p>') if asked.role else ""
+               f'<a href="{esc(address(replace(first, role="")))}"><u>tous les agents</u></a></p>') if asked.role else ""
     return (f'<div class="filters"><form method="get" action="/historique" role="search">'
-            f'<input class="field" type="search" name="q" value="{esc(asked.q)}" placeholder="Un mot, un rôle, un numéro…" aria-label="Chercher dans l\'historique">'
-            f'<select class="field" name="projet" aria-label="Projet">{options(groups, asked.group, "Tous les projets", group_label)}</select>'
+            f'<input class="field" type="search" name="q" value="{esc(asked.q)}" placeholder="Un mot, un agent, un numéro…" aria-label="Chercher dans l\'activité">'
+            f'<select class="field" name="projet" aria-label="Groupe">{options(groups, asked.group, "Tous les groupes", group_label)}</select>'
             f'<select class="field" name="etat" aria-label="État">{options(list(STATES), asked.status, "Tous les états", STATES.__getitem__)}</select>'
             f'{kept}<button class="btn primary" type="submit">Chercher</button></form>'
             f'<nav class="pills" aria-label="Quoi montrer">{pills}</nav>{of_role}</div>')
@@ -191,7 +206,7 @@ def by_project(asked: Asked, tally: dict) -> str:
         f'<a href="{esc(address(replace(asked, before="", group="" if home == asked.group else home)))}"{" aria-current=\"true\"" if home == asked.group else ""}>'
         f'<span>{esc(group_label(home))}</span><span class="muted">{counted(count)}</span></a>'
         for home, count in sorted(homes.items(), key=lambda one: (-one[1], one[0])))
-    return f'<aside class="byproject"><h2 class="label">Par projet, aujourd\'hui</h2>{links}</aside>' if links else ""
+    return f'<aside class="byproject"><h2 class="label">Par groupe, aujourd\'hui</h2>{links}</aside>' if links else ""
 
 
 def index(person, asked: Asked, found: list[dict], following: str | None, tally: dict, total: int | None, groups: list[str]) -> str:
@@ -199,10 +214,10 @@ def index(person, asked: Asked, found: list[dict], following: str | None, tally:
     famille et projet ; `total` : combien répondent à la recherche, None sans recherche."""
     wanted = pattern(words_of(asked.q))
     said = "" if total is None else (f'<p class="muted" style="margin: 0">{counted(total)} trouvée{"s" if total > 1 else ""} pour « {esc(asked.q)} »</p>')
-    empty = "" if found else '<p style="margin: 0">Rien ne correspond. Essaie un autre mot, ou « Tout ».</p>'
+    empty = "" if found else '<p style="margin: 0">Rien ne correspond. Essaie un autre mot, ou enlève un filtre.</p>'
     newer = f'<a class="btn" href="{esc(address(replace(asked, before="")))}">Revenir au plus récent</a>' if asked.before else ""
     older = f'<a class="btn" href="{esc(address(replace(asked, before=following)))}">Plus ancien ›</a>' if following else ""
-    body = (f'<div><h1>Historique</h1><p class="lead">Tout ce que tes sessions ont reçu et traité, le plus récent d\'abord.</p></div>'
+    body = (f'<div><h1>Activité</h1><p class="lead">Ce que tes agents et toi avez fini, répondu ou écrit, le plus récent d\'abord.</p></div>'
             f'{filters(asked, tally, groups)}<div class="split"><div class="main" style="display: flex; flex-direction: column; gap: 24px">'
             f'{said}{empty}{days(found, wanted)}{f"<div class=\"actions\">{newer}{older}</div>" if newer or older else ""}</div>{by_project(asked, tally)}</div>')
-    return shell("yah · historique", person, body, "historique", style=STYLE, searches=False)
+    return shell("Activité · yah", person, body, "historique", style=STYLE, searches=False)

@@ -1,4 +1,6 @@
 """Les réglages de la personne : ils changent ce que yah dit aussitôt, gardent leurs versions, et aucune machine ne les écrit."""
+import uuid
+
 import pytest
 from conftest import ORIGIN
 from test_agenda import DAY, at, crew, day, head, mine, tick  # noqa: F401
@@ -21,10 +23,12 @@ def test_a_rule_changes_what_yah_says_everywhere(app_client, crew, at, tick):  #
     assert (head(laptop, p1["id"])["urgency"], head(laptop, far["id"])["urgency"]) == ("low", "medium")
     # Chaque poste relit les tâches ouvertes : leur couleur a pu changer.
     assert len(laptop.call("GET", f"/threads?since={seq}").json()["threads"]) == 3
-    assert laptop.call("GET", "/preferences").json() == {"version": 1, "rules": {**Rules().model_dump(), "noticeDays": 6, "p1Undated": "low", "restMinutes": 45}}
+    read = laptop.call("GET", "/preferences").json()
+    assert uuid.UUID(read.pop("organisationId"))
+    assert read == {"version": 1, "rules": {**Rules().model_dump(), "noticeDays": 6, "p1Undated": "low", "restMinutes": 45}, "site": ORIGIN, "turnWakes": False, "organisation": ""}
     assert app_client.get("/api/preferences", headers=as_person()).json()["restMinutes"] == 45
     page = app_client.get("/reglages", headers=as_person()).text
-    assert "P1 sans date : rouge → <b>aucune</b>" in page and 'name="version" value="1"' in page
+    assert "Urgente (P1), sans date : rouge → <b>aucune</b>" in page and 'name="version" value="1"' in page
 
 
 def test_the_hour_and_the_days_move_the_reminders(app_client, crew, at, tick):  # noqa: F811

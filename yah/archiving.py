@@ -21,7 +21,7 @@ class Plan:
     roles: list[dict]
     # Les sessions encore ouvertes sous un de ses rôles, avec leur machine.
     sessions: list[dict]
-    # Les rôles actifs d'un autre projet placés sous un des siens : ils perdraient leur manager.
+    # Les rôles actifs d'un autre projet placés sous un des siens, ou qui interviennent dans une de ses équipes.
     outsiders: list[dict]
     # Les en-têtes des demandes ouvertes que ses rôles portent : elles seront abandonnées.
     demands: list[dict]
@@ -45,8 +45,18 @@ def plan(conn, name: str) -> Plan:
     roles = sorted(chart.of_group(name), key=lambda row: -chart.depth(row["name_key"]))
     opened = actors.open_sessions(conn)
     return Plan(project, roles, [one for row in reversed(roles) for one in opened.get(row["name_key"], [])],
-                [one for row in roles for one in chart.under.get(row["name_key"], []) if one["group_name"] != name],
+                [one for row in roles for one in (*chart.under.get(row["name_key"], []), *chart.helping.get(row["name_key"], [])) if one["group_name"] != name],
                 carried(conn, [row["name_key"] for row in roles]))
+
+
+def why_kept(found: Plan) -> str | None:
+    if found.sessions:
+        names = ", ".join(sorted({one["role"] for one in found.sessions}))
+        return f"des sessions sont encore actives ({names}) : les arrêter d'abord"
+    if found.outsiders:
+        names = ", ".join(row["name"] for row in found.outsiders)
+        return f"des rôles d'autres projets sont sous un rôle de celui-ci ({names}) : leur donner d'abord un autre manager"
+    return None
 
 
 def carried(conn, role_keys: list[str]) -> list[dict]:
@@ -60,17 +70,29 @@ def archive(conn, name: str, stamp: str, author: Author, who: gestures.Speaker) 
     found = plan(conn, name)
     if found.stamp != stamp:
         raise HTTPException(412, "le projet a changé depuis que tu as ouvert cette page : relis, puis confirme")
-    if found.sessions:
-        names = ", ".join(sorted({one["role"] for one in found.sessions}))
-        raise HTTPException(409, f"des sessions sont encore actives ({names}) : les arrêter d'abord")
-    if found.outsiders:
-        names = ", ".join(row["name"] for row in found.outsiders)
-        raise HTTPException(409, f"des rôles d'autres projets sont sous un rôle de celui-ci ({names}) : leur donner "
-                                 "d'abord un autre manager")
+    if kept := why_kept(found):
+        raise HTTPException(409, kept)
+    # Une intervention entre rôles du projet finit avec lui, sans empêcher de l'archiver.
     for row in found.roles:
+        if row["helps"] is not None:
+            actors.write(conn, row["name"], actors.Wish(name, row["manager_name"], "active", helps=None), author, row["version"])
+    for row in plan(conn, name).roles:
         actors.write(conn, row["name"], actors.Wish(name, row["manager_name"], "archived"), author, row["version"])
     gestures.give_back(conn, who, [row["name_key"] for row in found.roles], "projet archivé")
     projects.write(conn, name, "archived", found.project["folder"], author, found.project["version"])
+
+
+def groups(conn) -> list[dict]:
+    """Les projets archivés, et combien de rôles chacun a."""
+    return conn.execute("""SELECT p.*, (SELECT count(*) FROM actors a WHERE a.group_name = p.name) AS roles
+                           FROM projects p WHERE p.status = 'archived' ORDER BY p.at DESC, p.name""").fetchall()
+
+
+def agents(conn) -> list[dict]:
+    """Ceux archivés seuls : leur groupe est encore actif."""
+    return conn.execute("""SELECT a.* FROM actors a LEFT JOIN projects p ON p.name = a.group_name
+                           WHERE a.kind = 'role' AND a.status = 'archived' AND p.status IS DISTINCT FROM 'archived'
+                           ORDER BY a.at DESC, a.name_key""").fetchall()
 
 
 def archived_roles(conn, name: str) -> list[dict]:

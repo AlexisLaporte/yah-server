@@ -33,16 +33,20 @@ GRANTS: Rights = {
     # Les groupes réservés à une machine : seule l'administration (sous le propriétaire) les écrit.
     "group_reservations": {"SELECT": ALL},
     "role_departures": {"SELECT": ALL, "INSERT": ("role_key", "machine", "sid"), "UPDATE": ("machine", "sid", "at")},
-    "session_snapshots": {"SELECT": ALL, "INSERT": ("machine", "sessions", "mod"),
-                          "UPDATE": ("sessions", "mod", "seq", "published_at")},
+    "session_snapshots": {"SELECT": ALL, "INSERT": ("machine", "sessions", "mod", "live"),
+                          "UPDATE": ("sessions", "mod", "live", "seq", "published_at")},
+    # Ce que la personne demande d'ouvrir (openings.py), 90 jours ; le numéro et l'heure ne se choisissent pas.
+    "openings": {"SELECT": ALL, "INSERT": ("role_key", "machine", "asked_by"), "UPDATE": ("seq", "taken_at", "refusal"), "DELETE": ALL},
     # La pause : une seule ligne, jamais créée ni effacée par le service.
     "delivery": {"SELECT": ALL, "UPDATE": ("paused_at", "paused_by")},
+    # L'identifiant de l'organisation : tiré par la migration, lu seulement.
+    "identity": {"SELECT": ALL},
     # Les réglages de la personne, en ajout seul.
     "preferences": {"SELECT": ALL, "INSERT": ("version", "rules", *AUTHOR)},
     # Les choses à faire entre personnes ; rien ne s'efface.
-    "todos": {"SELECT": ALL, "INSERT": ("title", "author", "assignee", "due", "status"),
+    "todos": {"SELECT": ALL, "INSERT": ("title", "author", "assignee", "due", "status", "by_assistant"),
               "UPDATE": ("assignee", "due", "status", "thread_id", "closed_at")},
-    "todo_messages": {"SELECT": ALL, "INSERT": ("todo_id", "author", "kind", "text")},
+    "todo_messages": {"SELECT": ALL, "INSERT": ("todo_id", "author", "kind", "text", "by_assistant")},
     "todo_reads": {"SELECT": ALL, "INSERT": ("todo_id", "person", "message_id"), "UPDATE": ("message_id",)},
     # Les réponses déjà rendues aux écritures rejouables, 7 jours.
     "idempotency_keys": {"SELECT": ALL, "INSERT": ("machine", "key", "request_hash", "response"), "DELETE": ALL},
@@ -54,22 +58,28 @@ GRANTS: Rights = {
     # Les groupes et les acteurs : l'état en vigueur, jamais effacé, et l'historique en ajout seul.
     # Un rôle garde son identifiant et son genre ; le service ne crée pas de personne.
     "projects": {"SELECT": ALL, "INSERT": ("name", "status", "folder", "version", *AUTHOR),
-                 "UPDATE": ("status", "folder", "version", "seq", "at", *AUTHOR)},
+                 "UPDATE": ("status", "folder", "color", "version", "seq", "at", *AUTHOR)},
     "project_history": {"SELECT": ALL, "INSERT": ("name", "version", "status", "folder", *AUTHOR)},
-    "actors": {"SELECT": ALL, "INSERT": ("name_key", "name", "group_name", "manager_key", "rank", "status", "version",
+    "actors": {"SELECT": ALL, "INSERT": ("name_key", "name", "kind", "group_name", "manager_key", "helps", "rank", "status", "version",
                                          *AUTHOR),
-               "UPDATE": ("name", "group_name", "manager_key", "rank", "status", "version", "seq", "at", *AUTHOR)},
+               "UPDATE": ("name", "long_name", "is_private", "shown_at", "group_name", "manager_key", "helps", "rank", "status", "version", "seq", "at", *AUTHOR)},
+    # Qui, d'un autre compte, est dans quel groupe (humans.py).
+    "humans": {"SELECT": ALL, "INSERT": ("actor_key", "group_name", "account", "link", "since"), "UPDATE": ("link", "since", "added_at", "left_at")},
+    "observers": {"SELECT": ALL, "INSERT": ("actor_key", "group_name", "account", "link", "since"), "UPDATE": ("link", "since", "added_at", "left_at")},
+    "task_guests": {"SELECT": ALL, "INSERT": ("thread_id", "actor_key", "account", "link", "since"), "UPDATE": ("link", "since", "added_at", "left_at")},
     # Les noms d'un rôle renommé, en ajout seul : un ancien nom mène toujours à lui.
     "actor_names": {"SELECT": ALL, "INSERT": ("name_key", "actor_key", "name")},
-    "actor_history": {"SELECT": ALL, "INSERT": ("name_key", "label", "version", "group_name", "manager_key", "rank", "status",
+    "teams": {"SELECT": ALL, "INSERT": ("name", "lead_key", "is_craft"), "UPDATE": ("name", "lead_key"), "DELETE": ALL},
+    "actor_history": {"SELECT": ALL, "INSERT": ("name_key", "label", "version", "group_name", "manager_key", "helps", "rank", "status",
                                                 *AUTHOR)},
     # Les fils : l'auteur, le destinataire et le sujet ne changent pas ; les messages sont en ajout seul.
     "threads": {"SELECT": ALL, "INSERT": (
         "id", "kind", "author_key", "channel", "dest_kind", "dest_key", "dest_group", "assignee_key", "subject", "status",
         "queue", "rank", "priority", "blocking", "due", "reminders", "ref", "owner", "options", "about", "part_of", "starts_after", "waiting_for",
+        "human_group",
     ), "UPDATE": (
         "seq", "version", "assignee_key", "status", "queue", "rank", "starred", "priority", "blocking", "due", "reminders",
-        "ref", "owner", "changed_at", "closed_at", "part_of", "starts_after", "waiting_for", "recalled_on",
+        "ref", "owner", "changed_at", "closed_at", "part_of", "starts_after", "waiting_for", "recalled_on", "human_group", "partner_key", "options",
     )},
     "thread_messages": {"SELECT": ALL, "INSERT": (
         "id", "thread_id", "kind", "author_key", "channel", "machine", "session", "text", "choice", "detail")},
@@ -155,14 +165,15 @@ def quote(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
-def apply(conn, app: str, declared: Rights = GRANTS, sequences: dict = SEQUENCES) -> None:
-    """Sous le propriétaire, dans la transaction des migrations : tout retirer au rôle, puis accorder ce qui est déclaré."""
+def apply(conn, app: str, declared: Rights = GRANTS, sequences: dict = SEQUENCES, is_ahead: bool = False) -> None:
+    """Sous le propriétaire, dans la transaction des migrations : tout retirer au rôle, puis accorder ce qui est déclaré.
+    `is_ahead` : une version plus récente est passée sur cette base ; ses tables restent, sans aucun droit."""
     if not rows(conn, "SELECT 1 FROM pg_roles WHERE rolname = %s", (app,)):
         raise RuntimeError(f"le rôle applicatif « {app} » n'existe pas (YAH_APP_ROLE)")
     tables = {r["relname"] for r in rows(conn, f"""
         SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname = 'public' AND c.relkind IN {RELKINDS}""")}
-    if tables != set(declared):
+    if set(declared) - tables or (tables - set(declared) and not is_ahead):
         raise RuntimeError(
             "les droits déclarés ne décrivent pas le schéma : tables sans droits déclarés "
             f"{sorted(tables - set(declared))}, tables déclarées absentes {sorted(set(declared) - tables)}"

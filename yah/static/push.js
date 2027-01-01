@@ -1,5 +1,5 @@
 // Le seul script des pages de yah : il enregistre le service worker,
-// et, sur /boite, inscrit ou retire cet appareil des notifications. Tout le reste se fait sans script.
+// et, sur /reglages, inscrit ou retire cet appareil des notifications. Tout le reste se fait sans script.
 (() => {
   if (!('serviceWorker' in navigator)) return;
   navigator.serviceWorker.register('/sw.js');

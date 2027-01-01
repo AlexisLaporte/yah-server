@@ -1,5 +1,5 @@
 """Les écritures rejouables : avec Idempotency-Key (uuid), une seconde requête de la même machine avec la
-même clé dans les 7 jours rend la réponse déjà donnée, sans rien refaire."""
+même clé dans les 7 jours au moins rend la réponse déjà donnée, sans rien refaire."""
 import hashlib
 import json
 import uuid
@@ -24,11 +24,16 @@ def replayed(conn, machine: str, key: str | None, request_hash: bytes) -> dict |
     except ValueError:
         raise HTTPException(400, "Idempotency-Key : un uuid attendu")
     conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"idem/{machine}/{key}",))
-    conn.execute("DELETE FROM idempotency_keys WHERE at < now() - make_interval(days => %s)", (DAYS,))
     row = conn.execute("SELECT * FROM idempotency_keys WHERE machine = %s AND key = %s", (machine, key)).fetchone()
     if row is not None and bytes(row["request_hash"]) != request_hash:
         raise HTTPException(422, "Idempotency-Key déjà utilisée pour une autre requête")
     return row["response"] if row else None
+
+
+def forget(conn) -> None:
+    """Efface les clés périmées. L'horloge seule le fait (recall.py), une fois par jour : deux écritures qui effaceraient la même ligne, chacune avec ses
+    verrous, s'attendraient l'une l'autre."""
+    conn.execute("DELETE FROM idempotency_keys WHERE at < now() - make_interval(days => %s)", (DAYS,))
 
 
 def keep(conn, machine: str, key: str | None, request_hash: bytes, response: dict) -> None:

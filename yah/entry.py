@@ -45,9 +45,14 @@ class Known:
     name: str
     sub: str
     key: str = PERSON
+    # Elle a prouvé qui elle est il y a peu. Là où les connexions n'ont pas d'âge, il n'y a pas non plus d'autre personne à qui montrer quoi que ce soit.
+    is_fresh: bool = True
 
 
 class ByAccess:
+    # Un jeton durable de machine y entre (auth.py).
+    takes_durable = True
+
     def __init__(self, access: Access, owners: dict[str, str], members: dict[str, str] | None = None):
         self.access, self.owners, self.members = access, owners, members or {}
         keys = [key(name) for name in self.members.values()]
@@ -66,6 +71,13 @@ class ByAccess:
 
     def admit(self, request: Request) -> None:
         self._claims(request)
+
+    # Un fichier du site (auth.served) passe la même entrée.
+    serve = admit
+
+    def still(self, request: Request) -> bool:
+        """Une connexion déjà ouverte vaut-elle encore, à part son jeton ?"""
+        return True
 
     def person(self, request: Request) -> Known:
         """Celle à qui les sessions appartiennent : un membre est refusé."""
@@ -90,6 +102,8 @@ class ByAccess:
 
 
 class ByPassword:
+    takes_durable = True
+
     def __init__(self, name: str, password_hash: str):
         self.name = name
         self.salt, self.digest = parse_hash(password_hash)
@@ -102,6 +116,11 @@ class ByPassword:
 
     def admit(self, request: Request) -> None:
         """Rien devant le jeton de machine."""
+
+    serve = admit
+
+    def still(self, request: Request) -> bool:
+        return True
 
     def person(self, request: Request) -> Known:
         token = request.cookies.get(self.cookie)
@@ -176,14 +195,14 @@ def parse_hash(value: str) -> tuple[bytes, bytes]:
     return found
 
 
-def people_from_env(variable: str) -> dict[str, str]:
-    """YAH_PEOPLE, YAH_MEMBERS : « adresse=Nom,adresse=Nom » → {adresse en minuscules: Nom}."""
+def people_from_env(variable: str, is_email: bool = True) -> dict[str, str]:
+    """YAH_PEOPLE, YAH_MEMBERS : « adresse=Nom,adresse=Nom » → {adresse en minuscules: Nom}. Un autre identifiant garde sa casse."""
     people = {}
     for one in filter(None, (one.strip() for one in os.environ.get(variable, "").split(","))):
         email, _, name = one.partition("=")
         if not email or not name:
             raise RuntimeError(f"{variable} : « adresse=Nom » attendu, pas {one!r}")
-        people[email.strip().lower()] = name.strip()
+        people[email.strip().lower() if is_email else email.strip()] = name.strip()
     return people
 
 

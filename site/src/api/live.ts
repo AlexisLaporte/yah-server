@@ -1,5 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
+import { placed } from '@/lib/place'
 
 const AGAIN_MS = 10_000
 
@@ -9,11 +10,11 @@ export function useLive() {
   const client = useQueryClient()
   useEffect(() => {
     let source: EventSource | undefined, timer: ReturnType<typeof setTimeout> | undefined
-    const refresh = () => void client.invalidateQueries({ predicate: one => one.queryKey[0] !== 'talk' }, { cancelRefetch: false })
+    const refresh = () => void client.invalidateQueries({ predicate: one => one.queryKey[0] !== 'talk' && one.queryKey[0] !== 'flow' }, { cancelRefetch: false })
     const open = () => {
       clearTimeout(timer)
       source?.close()
-      source = new EventSource('/api/live')
+      source = new EventSource(placed('/api/live'))
       source.onopen = refresh
       source.onmessage = refresh
       // Une coupure se répare seule ; un refus ferme le flux pour de bon.

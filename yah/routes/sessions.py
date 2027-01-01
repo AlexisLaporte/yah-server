@@ -9,7 +9,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ..auth import machine_of
 from .. import departures
@@ -57,6 +57,20 @@ CLAUDE_LINK = r"^https://claude\.ai/code/session_[A-Za-z0-9]{1,64}$"
 MOD_VERSION = r"^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$"
 
 
+class Awaits(BaseModel):
+    """Ce qu'elle attend, son tour fini : un travail de fond qui tourne (work), ou un réveil prévu (wakeup) à `until`. Jamais la commande ni un texte."""
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["work", "wakeup"]
+    since: int = Field(ge=0)
+    until: int | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def _until(self) -> "Awaits":
+        if self.kind == "wakeup" and self.until is None:
+            raise ValueError("awaits : un réveil a son heure (until)")
+        return self
+
+
 class Session(BaseModel):
     model_config = ConfigDict(extra="forbid")
     sid: str
@@ -84,6 +98,11 @@ class Session(BaseModel):
     # Depuis quand la session est dans son état (ms) : en attente, l'heure de sa question ou de la
     # fin du tour attendu ; sinon le début du dernier tour (working) ou sa fin (idle). Absent : inconnu.
     stateAt: int | None = Field(default=None, ge=0)
+    # Remis à null quand un tour commence ; relu à chaque publication. Absent : elle n'attend rien, ou son mod ne le dit pas.
+    awaits: Awaits | None = None
+    # Un programme tient sa conversation sans avoir démarré : une question de Claude Code l'arrête, à laquelle seule la personne répond, sur place.
+    # `trust` : le dossier `cwd` n'est pas encore approuvé ; `screen` : une autre, à son écran. Absent : elle n'est pas arrêtée là.
+    startup: Literal["trust", "screen"] | None = None
 
     @field_validator("sid")
     @classmethod
@@ -124,11 +143,19 @@ class Session(BaseModel):
         return value
 
 
+class Live(BaseModel):
+    """Le programme qui envoie le direct de cette machine (yah/direct.py) : tourne-t-il, et ses réglages ouvrent-ils quelque chose ? Ni quels groupes, ni quelles sessions."""
+    model_config = ConfigDict(extra="forbid", strict=True)
+    active: bool
+    allowed: bool
+
+
 class Snapshot(BaseModel):
     model_config = ConfigDict(extra="forbid")
     sessions: list[Session] = Field(max_length=MAX_SESSIONS)
     # La version du mod sur le disque de la machine (plugin.json) ; absente pour un mod plus ancien.
     mod: str | None = Field(default=None, pattern=MOD_VERSION)
+    live: Live | None = None
 
 
 def is_open(session: dict, published_ms: int, now_ms: int) -> bool:
@@ -147,6 +174,7 @@ def snapshots(conn, machine: str | None = None) -> list[dict]:
             "published_at": ms(row["published_at"]),
             "stale": now - ms(row["published_at"]) >= STALE_MS,
             "mod": row["mod"],
+            "live": row["live"],
             "sessions": [{**one, "role": one.get("role") and known.current(one["role"]), "open": is_open(one, ms(row["published_at"]), now)} for one in row["sessions"]],
         }
         for row in rows
@@ -176,11 +204,11 @@ def publish(machine: str, snapshot: Snapshot, request: Request, me: str = Depend
         last = conn.execute("SELECT sessions FROM session_snapshots WHERE machine = %s FOR UPDATE", (me,)).fetchone()
         departures.note(conn, me, last["sessions"] if last else [], sessions)
         row = conn.execute(
-            """INSERT INTO session_snapshots (machine, sessions, mod) VALUES (%s, %s, %s)
-               ON CONFLICT (machine) DO UPDATE SET sessions = excluded.sessions, mod = excluded.mod,
+            """INSERT INTO session_snapshots (machine, sessions, mod, live) VALUES (%s, %s, %s, %s)
+               ON CONFLICT (machine) DO UPDATE SET sessions = excluded.sessions, mod = excluded.mod, live = excluded.live,
                    seq = nextval('yah_seq'), published_at = now()
                RETURNING seq""",
-            (me, Jsonb(sessions), snapshot.mod),
+            (me, Jsonb(sessions), snapshot.mod, snapshot.live and Jsonb(snapshot.live.model_dump())),
         ).fetchone()
     request.app.state.marks.bump("sessions", row["seq"])
     return {"seq": row["seq"], "sessions": len(sids)}

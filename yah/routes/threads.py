@@ -8,7 +8,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
-from .. import actors, gestures, idempotency, threads
+from .. import actors, gestures, idempotency, threads, turns
 from ..auth import Author, author_of, machine_of
 from ..names import key_of
 from ..pages import Limit
@@ -78,6 +78,7 @@ class Open(Fields):
     blocking: bool = False
     options: list[str] | None = Field(default=None, min_length=2, max_length=3)
     about: str | None = Field(default=None, pattern=ABOUT)
+    isProgramme: bool = False
 
     @field_validator("subject")
     @classmethod
@@ -105,6 +106,8 @@ class Message(Strict):
     choice: int | None = Field(default=None, ge=0, le=2)
     # Le dernier message que la personne avait sous les yeux : obligatoire quand c'est elle qui répond.
     upTo: int | None = None
+    # À qui il s'adresse, parmi ceux qui suivent la demande ; absent : à tous.
+    to: list[str] | None = Field(default=None, min_length=1, max_length=20)
 
 
 class Change(Fields):
@@ -126,6 +129,18 @@ class Close(Strict):
     status: Literal["faite", "abandonnee"]
     result: str
     upTo: int | None = None
+    # À deux : la personne dit que c'est fini. Sans cela, sa réponse rend le tour à l'agent.
+    isFinal: bool = False
+
+
+class HandOver(Strict):
+    text: str | None = None
+    upTo: int
+
+
+class PutOff(Strict):
+    until: datetime.date | None
+    upTo: int
 
 
 class Reopen(Strict):
@@ -224,18 +239,18 @@ def open_thread(payload: Open, request: Request, response: Response, author: Aut
                 yah_channel: str | None = Header(default=None), idempotency_key: str | None = Header(default=None)) -> dict:
     wish = gestures.Opening(
         actor=payload.to.actor, group=payload.to.group, to_all=bool(payload.to.all), is_placed="after" in payload.model_fields_set,
-        **payload.model_dump(exclude={"to"}))
+        is_programme=payload.isProgramme, **payload.model_dump(exclude={"to", "isProgramme"}))
     return perform(request, response, author, yah_channel, lambda conn, who: gestures.open_thread(conn, who, wish),
-                   idempotency_key, "open", payload.model_dump(mode="json"), notifies=True)
+                   idempotency_key, "open", payload.model_dump(mode="json", exclude=None if payload.isProgramme else {"isProgramme"}), notifies=True)
 
 
 @router.post("/threads/{number}/messages", status_code=201)
 def write(number: int, payload: Message, request: Request, response: Response, author: Author = Depends(author_of),
           yah_channel: str | None = Header(default=None), idempotency_key: str | None = Header(default=None)) -> dict:
-    """Avec `choice`, le porteur retient une des options : c'est le résultat de la demande, qui est close."""
+    """Avec `choice`, le porteur retient une des options : c'est le résultat de la demande, qui est close ; à deux, le tour revient à l'agent."""
     return perform(request, response, author, yah_channel,
-                   lambda conn, who: gestures.write(conn, who, number, payload.text, payload.choice, payload.upTo),
-                   idempotency_key, "write", number, payload.model_dump())
+                   lambda conn, who: gestures.write(conn, who, number, payload.text, payload.choice, payload.upTo, payload.to),
+                   idempotency_key, "write", number, payload.model_dump(exclude=None if payload.to else {"to"}))
 
 
 @router.patch("/threads/{number}")
@@ -253,8 +268,27 @@ def close(number: int, payload: Close, request: Request, response: Response, aut
           idempotency_key: str | None = Header(default=None)) -> dict:
     expected = expected_version(if_match, None)
     return perform(request, response, author, yah_channel,
-                   lambda conn, who: gestures.close(conn, who, number, payload.status, payload.result, expected, payload.upTo),
-                   idempotency_key, "close", number, payload.model_dump())
+                   lambda conn, who: gestures.close(conn, who, number, payload.status, payload.result, expected, payload.upTo, payload.isFinal),
+                   # L'empreinte d'un geste gardé par une machine reste celle d'avant ce champ.
+                   idempotency_key, "close", number, payload.model_dump(exclude=None if payload.isFinal else {"isFinal"}))
+
+
+@router.post("/threads/{number}/hand-over")
+def hand_over(number: int, payload: HandOver, request: Request, response: Response, author: Author = Depends(author_of),
+              yah_channel: str | None = Header(default=None), idempotency_key: str | None = Header(default=None)) -> dict:
+    """« Non, fais-le toi », depuis le bandeau : l'agent qui lui confiait cette tâche la porte seul."""
+    return perform(request, response, author, yah_channel,
+                   lambda conn, who: turns.hand_over(conn, who, number, payload.text, payload.upTo),
+                   idempotency_key, "hand-over", number, payload.model_dump())
+
+
+@router.post("/threads/{number}/put-off")
+def put_off(number: int, payload: PutOff, request: Request, response: Response, author: Author = Depends(author_of),
+            yah_channel: str | None = Header(default=None), idempotency_key: str | None = Header(default=None)) -> dict:
+    """« Lu », sur une tâche à faire un autre jour, depuis le bandeau : elle s'y remontre ce jour-là."""
+    return perform(request, response, author, yah_channel,
+                   lambda conn, who: gestures.put_off(conn, who, number, payload.until, payload.upTo),
+                   idempotency_key, "put-off", number, payload.model_dump(mode="json"))
 
 
 @router.post("/threads/{number}/reopen")
