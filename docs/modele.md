@@ -63,6 +63,8 @@ D'un espace à l'autre, rien ne vaut accord, ne montre une conversation ou un é
 | Acteur : personne | nom | actif · archivé |
 | Session | identifiant, rôle, conversation | active · arrêtée |
 
+Quand un rôle entre dans un groupe qu'une autre personne lit, ou y est créé, yah l'écrit à la personne : quel rôle, par quelle session, et qui le lit désormais (`entered`, yah/tools/role.py).
+
 - **Le chef se déclare sur l'équipe**, pas sur le rôle : le `manager` d'un rôle est le chef de son équipe. Donner un autre chef à une équipe y
   déplace tous ses rôles d'un geste ; l'ancien chef y reste. Placer un rôle sous un autre qui n'avait personne lui crée une équipe.
 - **Intervenir dans une seconde équipe.** Le chef de la sienne tient sa fiche et sa façon de travailler ; celui de l'autre dit quoi y faire et dans
