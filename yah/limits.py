@@ -12,6 +12,7 @@ class Tries:
     def __init__(self, most: int, around: int, seconds: float):
         self.most, self.around, self.seconds = most, around, seconds
         self.seen: dict[str, list[float]] = {}
+        self.swept = 0.0
         self.lock = threading.Lock()
 
     def count(self, address: str) -> None:
@@ -20,15 +21,32 @@ class Tries:
         limits = networks(address, self.most, self.around)
         with self.lock:
             now = time.monotonic()
-            for one in list(self.seen):
-                self.seen[one] = [at for at in self.seen[one] if now - at < self.seconds]
-                if not self.seen[one]:
-                    del self.seen[one]
-            if any(len(self.seen.get(who, ())) >= most for who, most in limits.items()):
+            self.sweep(now)
+            if self.is_full(limits, now):
                 raise HTTPException(429, "trop d'essais : attendre une minute")
             for who in limits:
                 self.seen.setdefault(who, []).append(now)
 
+    def is_over(self, address: str) -> bool:
+        """Cette adresse a-t-elle épuisé ses essais ? Rien n'est noté."""
+        with self.lock:
+            return self.is_full(networks(address, self.most, self.around), time.monotonic())
+
+    def is_full(self, limits: dict[str, int], now: float) -> bool:
+        """Ne relit que les réseaux de cet essai."""
+        for who, most in limits.items():
+            if who in self.seen:
+                self.seen[who] = [at for at in self.seen[who] if now - at < self.seconds]
+                if len(self.seen[who]) >= most:
+                    return True
+        return False
+
+    def sweep(self, now: float) -> None:
+        """Oublie les adresses parties, une fois par fenêtre : un essai ne parcourt pas toutes les autres."""
+        if now - self.swept < self.seconds:
+            return
+        self.swept = now
+        self.seen = {who: tries for who, tries in self.seen.items() if tries and now - tries[-1] < self.seconds}
 
     def forgive(self, address: str) -> None:
         """Un essai compté d'avance, et réussi."""

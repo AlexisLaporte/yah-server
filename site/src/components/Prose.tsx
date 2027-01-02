@@ -1,9 +1,15 @@
-import type { ComponentProps } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 
 type Of<T extends keyof React.JSX.IntrinsicElements> = ComponentProps<T> & { node?: unknown }
 const title = ({ node: _, children }: Of<'h1'>) => <p role="heading" aria-level={3} className="font-bold">{children}</p>
+
+/** L'adresse où mène un lien, si ses mots ne la disent pas : une session les écrit comme elle veut. */
+function placeOf(href: string, children: ReactNode): string | null {
+  if (typeof children === 'string' && children === href) return null
+  try { return new URL(href, location.origin).host } catch { return href }
+}
 
 const COMPONENTS: Components = {
   // Un simple retour à la ligne compte, comme dans le terminal.
@@ -19,7 +25,10 @@ const COMPONENTS: Components = {
   table: ({ children }) => <div className="overflow-x-auto"><table className="text-left text-sm">{children}</table></div>,
   th: ({ children }) => <th className="border-b border-line py-1.5 pr-4 align-top font-semibold">{children}</th>,
   td: ({ children }) => <td className="border-b border-hair py-1.5 pr-4 align-top">{children}</td>,
-  a: ({ children, href }) => href ? <a href={href} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">{children}</a> : <>{children}</>,
+  a: ({ children, href }) => {
+    const place = href ? placeOf(href, children) : null
+    return href ? <><a href={href} title={href} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">{children}</a>{place && <span className="text-mute"> ({place})</span>}</> : <>{children}</>
+  },
   // Une image serait chargée depuis un site que la session choisit : seul son texte s'affiche.
   img: ({ alt }) => <>{alt}</>,
 }

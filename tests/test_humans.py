@@ -238,6 +238,12 @@ def test_a_role_that_moves_in_brings_nothing_of_before(lou, role, linked, host, 
     assert raw.status_code == 409 and "accord de la personne" in raw.text
     agreed = host.post("/m/camille/tools/role", json={"arguments": {"move": "jardin coo", "group": "mare"}, "confirmed": True}, headers=mine)
     assert agreed.status_code == 200, agreed.text
+    # Le oui vient de la machine : la personne le lit aussi sur sa page, et Lou non.
+    [told] = agreed.json()["threads"]
+    linked("camille")
+    page = host.get(f"/boite/{told['id']}").text
+    assert "jardin coo » est entré dans" in page and "Déplacé par « mare coo »" in page and "/equipe/jardin%20coo" in page
+    assert "est entré dans" not in lou().text
     said(role("jardin coo", "task", action="create", subject="Écrite dans mare"))
     page = lou().text
     assert "Écrite dans mare" in page and "Tailler" not in page and "secret du jardin" not in page

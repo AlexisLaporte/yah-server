@@ -103,6 +103,8 @@ HEALTH_S = 30.0
 # Les requêtes qu'un espace traite à la fois, celles de ses machines à part de celles de la personne : une de plus attend, sans prendre la place des
 # autres. SPARE : les fils d'exécution qui restent à l'aiguillage, en plus de ces places.
 FROM_MACHINES, FROM_PERSON, WAIT_S, SPARE = 6, 4, 5.0, 40
+# Les jetons qu'on vérifie à la fois pour les adresses qui ont épuisé leurs essais, tous espaces confondus.
+SUSPECTS = 2
 
 
 @dataclass(frozen=True)
@@ -482,6 +484,7 @@ class Host:
         self.spaces: dict[str, Opened] = {}
         # Ce qu'une adresse envoie : ses jetons refusés, et ses formulaires.
         self.wrong, self.sent = Tries(20, 60, 60.0), Tries(60, 180, 60.0)
+        self.suspects = asyncio.Semaphore(SUSPECTS)
         doors.check(door, [one.name for one in opened])
         self.door = door
         # Derrière la porte : l'espace qu'elle nomme, et les autres organisations de la même personne.
@@ -562,7 +565,21 @@ class Host:
                 await check()
             except HTTPException as error:
                 return await refuse(scope, receive, send, str(error.detail), error.status_code)
-        await inside(found, found.from_machines, check, {**scope, "path": path, "raw_path": urllib.parse.quote(path).encode(), "headers": headers, STILL: lambda: self.is_open(found.account)}, receive, send)
+        sure: Callable[[], Awaitable[None]] | None = check
+        if self.wrong.is_over((scope.get("client") or [""])[0]):
+            # Un bon jeton passe encore de cette adresse ; les mauvais attendent entre eux, sans tenir une place de l'espace.
+            try:
+                await asyncio.wait_for(self.suspects.acquire(), WAIT_S)
+            except TimeoutError:
+                return await refuse(scope, receive, send, "trop d'essais : attendre une minute", 429)
+            try:
+                await check()
+            except HTTPException as error:
+                return await refuse(scope, receive, send, str(error.detail), error.status_code)
+            finally:
+                self.suspects.release()
+            sure = None
+        await inside(found, found.from_machines, sure, {**scope, "path": path, "raw_path": urllib.parse.quote(path).encode(), "headers": headers, STILL: lambda: self.is_open(found.account)}, receive, send)
 
     def is_from(self, found: Opened | None, path: str, scope, authorization: str) -> None:
         """Seuls les refus comptent : un bon jeton passe, quoi que d'autres aient essayé de son adresse."""

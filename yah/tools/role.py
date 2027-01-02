@@ -6,13 +6,14 @@ elle-même (HERE), et ces paramètres n'arrivent jamais ici.
 import re
 from collections.abc import Iterator
 from dataclasses import replace
+from urllib.parse import quote
 
-from .. import actors, closings, gestures, members, names, projects, reservations, teams, texts, threads
+from .. import actors, closings, gestures, members, names, projects, reservations, settings, teams, texts, threads
 from ..documents import Text
 from ..locks import lock
 from ..models import models
 from ..routes.sessions import snapshots
-from ..rules import GROUP, TRANSVERSE, is_short, key
+from ..rules import GROUP, PERSON, TRANSVERSE, is_short, key
 from ..team import activity, team
 from . import words
 from .call import Call, need, told, whole
@@ -413,7 +414,7 @@ def move(call: Call, name: str, **place: str) -> str:
         said = f"« {row['name']} » s'affiche « {row['long_name']} »" if row["long_name"] else f"« {row['name']} » n'a plus de nom long"
         if not place:
             return f"{said}. On lui écrit toujours par « {row['name']} »."
-    home = group_of(place["group"]) if "group" in place else row["group_name"]
+    home, there = group_of(place["group"]) if "group" in place else row["group_name"], []
     if home != row["group_name"] and not row["is_private"] and (there := members.names_in(call.conn, home)):
         call.confirm("Groupe", f"Déplacer le rôle « {row['name']} » dans « {home} » ? {', '.join(there)} y lira les titres de ses tâches, ses demandes et leurs résultats, "
                      "à partir de maintenant.", ["Oui", "Non"])
@@ -423,10 +424,22 @@ def move(call: Call, name: str, **place: str) -> str:
         "active", str(place.get("after") or "").strip() or None, "after" in place,
         helps=(str(place["helps"]).strip() or None) if "helps" in place else actors.KEEP, is_agreed=True)
     moved = put(call, row["name"], wish, row["version"])
+    if there:
+        entered(call, moved["name"], home, there)
     is_manager = actors.chart(call.conn).manages(moved["name_key"])
     return (f"Rôle « {moved['name']} » : {place_said(moved['group_name'])}, "
             f"{membership(moved)}{', manager' if is_manager else ''} "
             f"(version {moved['version']} de yah). L'organigramme des sessions suit au prochain relevé de yah.")
+
+
+def entered(call: Call, name: str, group: str, there: list[str]) -> None:
+    """Le oui vient de la machine : yah le dit aussi à la personne, d'un même geste, sur sa page."""
+    text = (f"Déplacé par « {call.role} », depuis la machine {call.author.machine}. {', '.join(there)} y lit désormais les titres de ses tâches, ses demandes et leurs résultats.\n\n"
+            f"Si tu ne l'as pas voulu, sors-le de ce groupe : {settings.origin()}/equipe/{quote(name, safe='')}")
+    wish = gestures.Opening("info", words.clip(f"« {name} » est entré dans « {group} », que {', '.join(there)} peut lire", words.SUBJECT_MAX), text, actor=PERSON)
+    one = threads.header(gestures.open_thread(call.conn, gestures.Speaker(None, "page", None, None), wish))
+    call.touched[one["id"]] = one
+    call.families.add("threads")
 
 
 def rename(call: Call, name: str, new_name: str = "") -> str:

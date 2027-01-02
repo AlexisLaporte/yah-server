@@ -143,6 +143,22 @@ def test_a_machine_speaks_only_in_its_space(host, online):
         assert (answer.status_code, answer.json()["detail"]) == (401, "jeton inconnu ou révoqué"), path
 
 
+def test_bad_tokens_wait_among_themselves(host, online):
+    mine, slots = as_machine(online, "camille"), host.app.app.spaces["camille"].from_machines
+    wrong = {"Authorization": "Bearer yah_inconnu"}
+    assert [host.get("/m/camille/team", headers=wrong).status_code for _ in range(21)] == [401] * 20 + [429]
+    # Un bon jeton passe de la même adresse.
+    assert host.get("/m/camille/team", headers=mine).status_code == 200
+    # Toutes les places de l'espace sont prises : un mauvais jeton n'en attend pas une.
+    free, slots._value = slots._value, 0
+    try:
+        assert host.get("/m/camille/team", headers=wrong).status_code == 429
+    finally:
+        slots._value = free
+    assert free and host.get("/m/camille/team", headers=mine).status_code == 200
+    calm(host)
+
+
 def calm(host):
     """Les essais refusés d'avant ne comptent plus."""
     host.app.app.wrong.seen.clear()
