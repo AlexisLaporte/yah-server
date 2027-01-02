@@ -60,6 +60,33 @@ def test_a_delegate_closes_and_the_person_reads_the_result(app_client, crew, lit
     assert duty(app_client, one) == (CLIENT, "personne", CLIENT, "ouverte") and to_read(app_client) == []
 
 
+def test_a_role_takes_back_the_question_it_asked_her(app_client, crew, lit, beta):  # noqa: F811
+    one = start(crew, CLIENT, CTO)["id"]
+    turn(crew, one, CLIENT, "personne")
+    # Ni le rôle qui l'a confiée, ni un autre : celui qui a posé la question, seul.
+    for name in (CTO, BETA):
+        assert ask(crew, "task", name, action="update", id=one, turn=name, result="Inutile").status_code == 422
+        assert duty(app_client, one)[0] == "personne"
+    assert "reprends-le" in refused(crew, "task", CLIENT, action="update", id=one, status="completed", result="fini")
+    assert "avec result" in refused(crew, "task", CLIENT, action="update", id=one, turn=CLIENT)
+    assert "result seulement" in refused(crew, "task", CLIENT, action="update", id=one, turn=CLIENT, result="Inutile", options=["Oui"])
+    assert "repris le tour" in turn(crew, one, CLIENT, CLIENT, "elle a choisi ailleurs")
+    assert duty(app_client, one)[0] == CLIENT and seen(app_client, one)["status"] == "ouverte"
+    # Ce qui s'y lit n'est pas une réponse d'elle.
+    last = said(crew, "send", CTO, action="read", id=one)
+    assert "sans réponse de la personne : elle a choisi ailleurs" in last
+    # Sa question retirée, sa page ne l'attend plus, et il la clôt comme avant de la poser.
+    said(crew, "task", CLIENT, action="update", id=one, status="dropped", result="Sans objet")
+    assert seen(app_client, one)["status"] == "abandonnee"
+
+
+def test_a_role_never_takes_a_turn_it_did_not_give(app_client, crew, lit):  # noqa: F811
+    one = start(crew, CLIENT, CLIENT, text=None)["id"]
+    turn(crew, one, CLIENT, "personne")
+    gesture(app_client, one, "answer", upTo=seen(app_client, one)["upTo"], text="La bleue")
+    assert "déjà ton tour" in refused(crew, "task", CLIENT, action="update", id=one, turn=CLIENT, result="?")
+
+
 def test_the_turn_goes_back_to_the_role_that_asked(app_client, crew, lit, beta):  # noqa: F811
     one = start(crew, CLIENT, CTO)["id"]
     assert duty(app_client, one) == (CLIENT, CTO, CLIENT, "ouverte")
@@ -148,7 +175,9 @@ def test_no_role_moves_what_waits_for_the_person(app_client, crew, lit):  # noqa
     said(crew, "task", CLIENT, action="update", id=one, turn="personne", result="Laquelle ?", options=["Bleue", "Verte"])
     before = seen(app_client, one)
     for name in (CLIENT, CTO):
-        for change in ({"status": "completed", "result": "x"}, {"turn": CLIENT, "result": "x"}, {"assignee": CLIENT}, {"when": "NOW"}):
+        # Celui qui lui a posé la question la reprend (test_a_role_takes_back_the_question_it_asked_her) ; l'autre, non.
+        other = [] if name == CLIENT else [{"turn": CLIENT, "result": "x"}]
+        for change in ({"status": "completed", "result": "x"}, {"assignee": CLIENT}, {"when": "NOW"}, *other):
             assert ask(crew, "task", name, action="update", id=one, **change).status_code == 422, (name, change)
     after = seen(app_client, one)
     assert (after["version"], after["options"], after["assignee"]) == (before["version"], ["Bleue", "Verte"], "personne")

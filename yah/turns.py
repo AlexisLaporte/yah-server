@@ -24,6 +24,8 @@ NOT_OTHERS = " Ce qu'une autre personne y a écrit n'en fait pas partie."
 DELEGATED = ("Je te confie cette tâche, et j'en réponds toujours : fais-la, puis clos-la avec le résultat. S'il te faut une décision, rends-moi le tour. Cette réponse vaut "
              "pour ce que la tâche décrit, hors ce qu'une autre personne y a écrit, et rien de plus.")
 
+TAKEN = "Je reprends cette tâche sans réponse de la personne : "
+
 
 def is_human(conn, actor_key: str) -> bool:
     return actor_key == PERSON or gestures.is_human(conn, actor_key)
@@ -52,6 +54,24 @@ def give(conn, who: Speaker, number: int, name: str, text: str, expected: int, o
     if on is not None and (receiver != PERSON or on <= agenda.today()):
         raise HTTPException(422, "when, avec turn : un jour à venir, et pour « personne » seulement")
     return swap(conn, who, row, receiver, text, who.key, opens=row["partner_key"] is None and is_human(conn, receiver), options=options, on=on)
+
+
+def take_back(conn, who: Speaker, number: int, reason: str, expected: int) -> dict:
+    """L'agent reprend le tour qu'il a lui-même donné à la personne : sa question n'a plus lieu d'être. Ce n'est pas une réponse d'elle, et le texte le dit ;
+    il retrouve la tâche telle qu'avant sa question, ni plus ni moins."""
+    row = gestures.target(conn, number, who)
+    gestures.check_open(row)
+    gestures.check_version(expected, row["version"])
+    if row["assignee_key"] != PERSON or row["partner_key"] != who.key:
+        raise HTTPException(403, "turn : tu ne reprends que le tour que tu as donné à la personne")
+    last = conn.execute("SELECT author_key FROM thread_messages WHERE thread_id = %s AND kind = 'passee' ORDER BY id DESC LIMIT 1", (row["id"],)).fetchone()
+    if last is None or last["author_key"] != who.key:
+        raise HTTPException(403, "turn : ce n'est pas toi qui lui as donné ce tour, elle seule le rend")
+    check_text(reason, "texte du message")
+    say(conn, row["id"], who, "message", TAKEN + reason, detail={"taken": True})
+    touch(conn, row["id"], "assignee_key = %s, partner_key = %s, queue = %s, rank = %s, reminders = '{}', options = NULL",
+          (who.key, PERSON, *arrival(conn, who.key, row["id"], is_pressing(row), row["starred"])), True)
+    return one(conn, row["id"])
 
 
 def give_back(conn, who: Speaker, row: dict, text: str, keeps: bool = True) -> dict:
@@ -121,7 +141,8 @@ def check_closer(conn, who: Speaker, row: dict, is_withdrawn: bool) -> None:
         return gestures.check_carrier(actors.chart(conn), row, who, "clore")
     human = row["assignee_name"] if has_turn else row["partner_name"]
     if can_close:
-        raise HTTPException(403, f"c'est le tour de « {human} » : sa réponse te le rendra, et tu la clôras alors")
+        raise HTTPException(403, f"c'est le tour de « {human} » : sa réponse te le rendra, et tu la clôras alors"
+                            + (" ; si tu n'attends plus rien d'elle, reprends-le (turn : ton propre nom)" if row["assignee_key"] == PERSON and who.key == row["partner_key"] else ""))
     raise HTTPException(403, f"à deux, c'est « {human} » qui la clôt : dis que ta part est finie en lui donnant le tour")
 
 
