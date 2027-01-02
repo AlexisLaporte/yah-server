@@ -249,6 +249,18 @@ def test_a_role_that_moves_in_brings_nothing_of_before(lou, role, linked, host, 
     assert "Écrite dans mare" in page and "Tailler" not in page and "secret du jardin" not in page
 
 
+def test_a_new_role_in_a_shared_group_is_told_to_the_person(lou, role, linked, host):  # noqa: F811
+    made = role("mare coo", "role", write="mare neuf", text="# mare neuf\nRôle : tu tiens mare neuf.\n")
+    assert made.status_code == 200, made.text
+    [told] = made.json()["threads"]
+    linked("camille")
+    page = host.get(f"/boite/{told['id']}").text
+    assert "mare neuf » est entré dans" in page and "Créé par « mare coo »" in page
+    assert "est entré dans" not in lou().text
+    alone = role("jardin coo", "role", write="jardin neuf", text="# jardin neuf\nRôle : tu tiens jardin neuf.\n")
+    assert alone.status_code == 200 and alone.json()["threads"] == [], alone.text
+
+
 def test_a_task_passed_on_brings_what_the_group_said(lou, role):
     one = number(said(role("mare coo", "send", to="mare web", kind="demande", subject="À passer", message="la demande")))
     said(role("mare web", "send", reply_to=one, message="entre sessions"))

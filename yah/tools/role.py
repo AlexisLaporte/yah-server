@@ -318,6 +318,8 @@ def create(call: Call, name: str, body: str, group: str | None = None, team: str
     put(call, name, actors.Wish(home, boss, "active", (after or "").strip() or None, after is not None, helps=(helps or "").strip() or None), 0)
     if long_name is not None:
         entitle(call, name, long_name)
+    if there := members.names_in(call.conn, home):
+        entered(call, name, home, there, "Créé")
     said = save(call, Text(home or TRANSVERSE, "role", name), body, 0, f"créée, le rôle {membership(role_of(call, name))}")
     return f"{said} La session prend le rôle « {name} » dans un instant." if is_own else said
 
@@ -432,9 +434,9 @@ def move(call: Call, name: str, **place: str) -> str:
             f"(version {moved['version']} de yah). L'organigramme des sessions suit au prochain relevé de yah.")
 
 
-def entered(call: Call, name: str, group: str, there: list[str]) -> None:
+def entered(call: Call, name: str, group: str, there: list[str], gesture: str = "Déplacé") -> None:
     """Le oui vient de la machine : yah le dit aussi à la personne, d'un même geste, sur sa page."""
-    text = (f"Déplacé par « {call.role} », depuis la machine {call.author.machine}. {', '.join(there)} y lit désormais les titres de ses tâches, ses demandes et leurs résultats.\n\n"
+    text = (f"{gesture} par « {call.role} », depuis la machine {call.author.machine}. {', '.join(there)} y lit désormais les titres de ses tâches, ses demandes et leurs résultats.\n\n"
             f"Si tu ne l'as pas voulu, sors-le de ce groupe : {settings.origin()}/equipe/{quote(name, safe='')}")
     wish = gestures.Opening("info", words.clip(f"« {name} » est entré dans « {group} », que {', '.join(there)} peut lire", words.SUBJECT_MAX), text, actor=PERSON)
     one = threads.header(gestures.open_thread(call.conn, gestures.Speaker(None, "page", None, None), wish))
