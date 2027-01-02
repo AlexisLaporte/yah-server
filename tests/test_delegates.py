@@ -74,10 +74,25 @@ def test_a_role_takes_back_the_question_it_asked_her(app_client, crew, lit, beta
     assert duty(app_client, one)[0] == CLIENT and seen(app_client, one)["status"] == "ouverte"
     # Ce qui s'y lit n'est pas une réponse d'elle.
     last = said(crew, "send", CTO, action="read", id=one)
-    assert "sans réponse de la personne : elle a choisi ailleurs" in last
+    assert "la personne n'a pas répondu ici : elle a choisi ailleurs" in last
     # Sa question retirée, sa page ne l'attend plus, et il la clôt comme avant de la poser.
     said(crew, "task", CLIENT, action="update", id=one, status="dropped", result="Sans objet")
     assert seen(app_client, one)["status"] == "abandonnee"
+
+
+def test_what_she_wrote_meanwhile_is_read_first_and_never_called_silence(app_client, crew, lit):  # noqa: F811
+    one = start(crew, CLIENT, CTO)["id"]
+    turn(crew, one, CLIENT, "personne")
+    gesture(app_client, one, "messages", upTo=seen(app_client, one)["upTo"], text="Non, ne le fais pas")
+    assert duty(app_client, one)[0] == "personne"
+    back = dict(action="update", id=one, turn=CLIENT, result="je reprends")
+    assert "a écrit dans cette demande" in refused(crew, "task", CLIENT, **back)
+    assert duty(app_client, one)[0] == "personne"
+    assert "Non, ne le fais pas" in said(crew, "send", CLIENT, action="read", id=one)
+    told = said(crew, "task", CLIENT, **back)
+    assert "Elle a écrit dans ce fil" in told and "Aucune réponse" not in told
+    last = seen(app_client, one)["messages"][-1]["text"]
+    assert "a écrit ici depuis, sans rendre le tour : je reprends" in last and "pas répondu" not in last
 
 
 def test_a_role_never_takes_a_turn_it_did_not_give(app_client, crew, lit):  # noqa: F811

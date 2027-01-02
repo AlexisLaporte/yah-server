@@ -24,7 +24,8 @@ NOT_OTHERS = " Ce qu'une autre personne y a écrit n'en fait pas partie."
 DELEGATED = ("Je te confie cette tâche, et j'en réponds toujours : fais-la, puis clos-la avec le résultat. S'il te faut une décision, rends-moi le tour. Cette réponse vaut "
              "pour ce que la tâche décrit, hors ce qu'une autre personne y a écrit, et rien de plus.")
 
-TAKEN = "Je reprends cette tâche sans réponse de la personne : "
+TAKEN = "Je reprends cette tâche ; la personne n'a pas répondu ici : "
+TAKEN_AFTER_HER = "Je reprends cette tâche ; la personne a écrit ici depuis, sans rendre le tour : "
 
 
 def is_human(conn, actor_key: str) -> bool:
@@ -56,9 +57,15 @@ def give(conn, who: Speaker, number: int, name: str, text: str, expected: int, o
     return swap(conn, who, row, receiver, text, who.key, opens=row["partner_key"] is None and is_human(conn, receiver), options=options, on=on)
 
 
+def has_written(conn, number: int) -> int | None:
+    """Le dernier mot de la personne dans ce fil depuis le dernier passage de tour : un message, sans le rendre."""
+    return conn.execute("""SELECT max(id) AS id FROM thread_messages WHERE thread_id = %(id)s AND author_key = %(person)s AND text IS NOT NULL
+                           AND id > (SELECT max(id) FROM thread_messages WHERE thread_id = %(id)s AND kind = 'passee')""", {"id": number, "person": PERSON}).fetchone()["id"]
+
+
 def take_back(conn, who: Speaker, number: int, reason: str, expected: int) -> dict:
     """L'agent reprend le tour qu'il a lui-même donné à la personne : sa question n'a plus lieu d'être. Ce n'est pas une réponse d'elle, et le texte le dit ;
-    il retrouve la tâche telle qu'avant sa question, ni plus ni moins."""
+    il retrouve la tâche telle qu'avant sa question, ni plus ni moins. Si elle y a écrit depuis, il le lit d'abord."""
     row = gestures.target(conn, number, who)
     gestures.check_open(row)
     gestures.check_version(expected, row["version"])
@@ -68,7 +75,10 @@ def take_back(conn, who: Speaker, number: int, reason: str, expected: int) -> di
     if last is None or last["author_key"] != who.key:
         raise HTTPException(403, "turn : ce n'est pas toi qui lui as donné ce tour, elle seule le rend")
     check_text(reason, "texte du message")
-    say(conn, row["id"], who, "message", TAKEN + reason, detail={"taken": True})
+    written = has_written(conn, row["id"])
+    if written and conn.execute("SELECT 1 FROM thread_reads WHERE thread_id = %s AND actor_key = %s AND message_id >= %s", (row["id"], who.key, written)).fetchone() is None:
+        raise HTTPException(409, "turn : la personne a écrit dans cette demande depuis ta question : lis-le (outil send, action read), puis décide")
+    say(conn, row["id"], who, "message", (TAKEN_AFTER_HER if written else TAKEN) + reason, detail={"taken": True})
     touch(conn, row["id"], "assignee_key = %s, partner_key = %s, queue = %s, rank = %s, reminders = '{}', options = NULL",
           (who.key, PERSON, *arrival(conn, who.key, row["id"], is_pressing(row), row["starred"])), True)
     return one(conn, row["id"])

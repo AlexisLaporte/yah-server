@@ -4,6 +4,7 @@ Elle se ferme au repos, sans rien devant elle, et sa conversation reste à repre
 machine seule prend la demande, une fois, dans les LIVE_MS, puis regarde de nouveau avant de fermer. Elle ne rend qu'un code de REFUSALS. Rien ne se ferme
 sans ce geste, et rien ne se réessaie. Une ligne par rôle : la dernière demande.
 """
+import logging
 import time
 from typing import Literal, get_args
 
@@ -13,6 +14,8 @@ from . import actors, delivery, openings
 from .locks import lock
 from .moves import Speaker
 from .rules import ms
+
+log = logging.getLogger("yah.closings")
 
 LIVE_MS = 10 * 60_000
 # Prise, la session est fermée dans ce délai ; ensuite, sa machine n'a rien dit.
@@ -84,6 +87,8 @@ def ask(conn, who: Speaker, name: str) -> dict:
     conn.execute("""INSERT INTO closings (role_key, machine, sid, asked_by) VALUES (%s, %s, %s, %s)
                     ON CONFLICT (role_key) DO UPDATE SET id = nextval('yah_seq'), machine = excluded.machine, sid = excluded.sid, asked_by = excluded.asked_by,
                         asked_at = now(), taken_at = NULL, refusal = NULL""", (role["name_key"], last["machine"], last["sid"], who.key))
+    # La table ne garde que la dernière demande ; qui a fermé quoi se retrouve ici.
+    log.warning("fermeture demandée par %r : %r sur %s, session %s", who.key, role["name_key"], last["machine"], last["sid"])
     return {"role": role["name"], "machine": last["machine"]}
 
 
@@ -106,6 +111,7 @@ def take(conn, machine: str, number: int) -> dict:
            RETURNING c.id, a.name, c.sid""", (number, machine, LIVE_MS / 1000)).fetchone()
     if row is None:
         raise HTTPException(410, "rien à fermer à ce numéro : trop tard, déjà pris, du travail lui est arrivé, ou pas pour cette machine")
+    log.warning("fermeture %d prise par %s : session %s", row["id"], machine, row["sid"])
     return {"id": row["id"], "role": row["name"], "sid": row["sid"]}
 
 
@@ -114,3 +120,4 @@ def refuse(conn, machine: str, number: int, code: Refusal) -> None:
     if conn.execute("""UPDATE closings SET refusal = %s WHERE id = %s AND machine = %s AND taken_at IS NOT NULL AND refusal IS NULL
                        AND taken_at > now() - make_interval(secs => %s) RETURNING id""", (code, number, machine, CLOSING_MS / 1000)).fetchone() is None:
         raise HTTPException(410, "aucune fermeture prise par cette machine à ce numéro")
+    log.warning("fermeture %d non faite par %s : %s", number, machine, code)

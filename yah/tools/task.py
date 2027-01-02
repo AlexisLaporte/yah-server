@@ -285,8 +285,11 @@ def update(call: Call, given: dict, row: dict) -> str:
         need(said, "turn : avec result, ta part et ce que tu attends de lui.")
         if row["assignee_key"] == PERSON and settings.has_delegates() and words.is_role(call.role, str(given["turn"])):
             need("options" not in given and "when" not in given, "turn, à ton propre nom : avec result seulement, pourquoi tu n'attends plus sa réponse.")
+            has_written = turns.has_written(call.conn, row["id"])
             one = call.gesture(f"n° {row['id']}", lambda who: turns.take_back(call.conn, who, row["id"], said, row["version"]), arrives=True)
-            return f"{words.named(one)} : tu as repris le tour, elle n'est plus chez la personne. Elle n'a rien répondu : ne le lis pas comme un accord."
+            return (f"{words.named(one)} : tu as repris le tour, elle n'est plus chez la personne. "
+                    + ("Elle a écrit dans ce fil depuis ta question, sans rendre le tour : tiens-en compte." if has_written else
+                       "Aucune réponse d'elle dans ce fil : ne lis pas cette reprise comme un accord."))
         offered = offers(given["options"]) if "options" in given else None
         on = day(given["when"], "when") if str(given.get("when") or "").strip().upper() not in ("", "NOW") else None
         one = call.gesture(f"n° {row['id']}", lambda who: turns.give(call.conn, who, row["id"], str(given["turn"]).strip(), said, row["version"], offered, on), arrives=True)
