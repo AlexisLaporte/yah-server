@@ -32,6 +32,9 @@ GET /actors/{name}/views
 POST /batch
 GET /delivery
 GET /history
+GET /machines/{machine}/closings
+POST /machines/{machine}/closings/{number}/refuse
+POST /machines/{machine}/closings/{number}/take
 GET /machines/{machine}/openings
 POST /machines/{machine}/openings/{number}/refuse
 POST /machines/{machine}/openings/{number}/take

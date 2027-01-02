@@ -7,7 +7,7 @@ import re
 from collections.abc import Iterator
 from dataclasses import replace
 
-from .. import actors, gestures, members, names, projects, reservations, teams, texts, threads
+from .. import actors, closings, gestures, members, names, projects, reservations, teams, texts, threads
 from ..documents import Text
 from ..locks import lock
 from ..models import models
@@ -78,6 +78,9 @@ PARAMETERS = {
         "Au lieu de prendre un rôle : l'état des rôles sous toi dans l'arbre, toutes machines, en un appel (vide : tous ; un "
         "nom : ce rôle, ou le tien), tiré des fils : session ouverte ou fermée, machine, demande en cours, files, J'attends "
         "avec leur ancienneté, dernières clôtures avec leur résultat. Réservé au manager pour les autres rôles")},
+    "close": {"type": "string", "description": (
+        "Au lieu de prendre un rôle : ferme la session de ce rôle, sur sa machine. Réservé au chef de son équipe, pour une session au repos à qui il ne reste "
+        "rien à faire ; refusé si elle travaille, si la personne y écrit ou lui doit une réponse. Sa conversation est gardée : une demande la rouvre")},
     "archive": {"type": "string", "description": (
         "Au lieu de prendre un rôle : archive ce rôle sur toutes les machines (la personne confirme) ; sa session ne s'ouvre "
         "plus, ne se réveille plus, ne reçoit plus de messages ; yah garde sa fiche")},
@@ -107,7 +110,7 @@ AGENT_DESCRIPTION = (
 # Chaque geste, et les paramètres qu'il prend avec lui.
 GESTURES = {
     "search": (), "read": (), "edit": ("old_text", "new_text"), "write": ("text", "version", "group", "team", "helps", "after", "long_name"),
-    "move": ("group", "team", "helps", "after", "long_name"), "equipe": ("lead", "new_name", "craft"), "folder": ("group",), "tasks": (), "etat": (), "model": (), "archive": (), "unarchive": (),
+    "move": ("group", "team", "helps", "after", "long_name"), "equipe": ("lead", "new_name", "craft"), "folder": ("group",), "tasks": (), "etat": (), "close": (), "model": (), "archive": (), "unarchive": (),
     "rename": ("new_name",),
 }
 PARTS = {"brief": "brief", "en cours": "chantier"}
@@ -521,6 +524,8 @@ def helpers(chart: actors.Chart, role_key: str) -> Iterator[dict]:
 
 def block(call: Call, row: dict, known: dict) -> str:
     lines = [f"## {row['name']}{f' (équipe « {row['team_name']} », intervient dans « {row['helps_name']} »)' if row['helps_name'] else ''}", *(f"Session ouverte sur {one['machine']}, {STATES[activity(one)]}" for one in known["open"])]
+    if known["open"] and (said := closings.latest(call.conn, row["name_key"], {one["sid"] for one in known["open"]})):
+        lines.append(said)
     if not known["open"]:
         last = known["resume"]
         lines.append(f"Session fermée depuis {words.clock(last['closedAt'])}, sur {last['machine']}" if last else "Aucune session ouverte ni à reprendre.")
@@ -541,6 +546,13 @@ def block(call: Call, row: dict, known: dict) -> str:
     return "\n".join(lines)
 
 
+def close(call: Call, name: str) -> str:
+    with told("Fermeture refusée"):
+        asked = closings.ask(call.conn, call.speaker, name)
+    return (f"Fermeture de « {asked['role']} » demandée à « {asked['machine']} », qui regarde encore qu'elle est au repos : d'ici une minute ou deux, son état "
+            "(etat) le dit. Sa conversation est gardée, et une demande la rouvre.")
+
+
 def counted(views: dict) -> str:
     return f"Nouvelles {words.counted_news(views['news'])} · Maintenant {len(views['now'])} · Plus tard {len(views['later'])}"
 
@@ -550,5 +562,5 @@ def closed(one: dict, now: int) -> str:
     return f"- {words.named(one)} {words.GESTURES[one['status']]} {words.age(one['closedAt'], now)}{result}"
 
 
-WORK = {"search": search, "read": read, "edit": edit, "write": write, "move": move, "folder": folder, "tasks": tasks, "etat": etat,
+WORK = {"search": search, "read": read, "edit": edit, "write": write, "move": move, "folder": folder, "tasks": tasks, "etat": etat, "close": close,
         "model": model, "archive": archive, "unarchive": unarchive, "rename": rename, "equipe": equipe}

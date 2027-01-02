@@ -17,7 +17,7 @@ from .marks import Marks
 from .push import Push
 from .recall import Clock, leave
 from .routes import (
-    account_api, actors, agent_api, batch, boite, delivery, edit, equipe, group_api, history, keys, login, manage, mcp, models, openings, preferences as preference_pages, projects, push, reservations, screens, sessions, site, talks,
+    account_api, actors, agent_api, batch, boite, closings, delivery, edit, equipe, group_api, history, keys, login, manage, mcp, models, openings, preferences as preference_pages, projects, push, reservations, screens, sessions, site, talks,
     task_api, tasks, team, texts, threads, todos, tools,
 )
 from .rules import Refused
@@ -112,7 +112,7 @@ def create_app(database_url: str | None = None, entry: entries.Entry | None = No
         body = {"status": "ok" if rights else "error", "checks": {"base": {"ok": True}, "droits": {"ok": rights}}}
         return JSONResponse(status_code=200 if rights else 503, content=body)
 
-    for module in (reservations, keys, batch, actors, account_api, agent_api, group_api, projects, texts, sessions, openings, threads, history, delivery, team, login, edit, boite, equipe, tasks, task_api, todos,
+    for module in (reservations, keys, batch, actors, account_api, agent_api, group_api, projects, texts, sessions, openings, closings, threads, history, delivery, team, login, edit, boite, equipe, tasks, task_api, todos,
                    manage, preference_pages, push, screens, talks, site, models, tools, mcp):
         app.include_router(module.router)
     return app

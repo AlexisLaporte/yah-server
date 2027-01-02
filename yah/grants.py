@@ -37,6 +37,9 @@ GRANTS: Rights = {
                           "UPDATE": ("sessions", "mod", "live", "seq", "published_at")},
     # Ce que la personne demande d'ouvrir (openings.py), 90 jours ; le numéro et l'heure ne se choisissent pas.
     "openings": {"SELECT": ALL, "INSERT": ("role_key", "machine", "asked_by"), "UPDATE": ("seq", "taken_at", "refusal"), "DELETE": ALL},
+    # Ce que le chef d'une équipe demande de fermer (closings.py) : la dernière demande de chaque rôle.
+    "closings": {"SELECT": ALL, "INSERT": ("role_key", "machine", "sid", "asked_by"),
+                 "UPDATE": ("id", "machine", "sid", "asked_by", "asked_at", "taken_at", "refusal")},
     # La pause : une seule ligne, jamais créée ni effacée par le service.
     "delivery": {"SELECT": ALL, "UPDATE": ("paused_at", "paused_by")},
     # L'identifiant de l'organisation : tiré par la migration, lu seulement.

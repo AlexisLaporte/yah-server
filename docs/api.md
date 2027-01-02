@@ -373,6 +373,9 @@ Réservé à la personne (`yah/routes/account_api.py`).
 | `PUT /machines/{m}/sessions` `{"sessions": [...], "mod": "0.67.0", "live"?: {"active", "allowed"}}` | remplace la liste de la machine `m` (seulement avec le jeton de `m`) |
 | `GET /sessions?since=<seq>` | les listes de toutes les machines, avec `published_at`, `stale`, `mod` et `open` pour chaque session ; 304 si rien n'a été publié. À côté, `departures` : `[{role, at, machine, sid}]`, la dernière fois qu'une session a quitté chaque rôle actif pour un autre, ou pour aucun. yah le constate entre deux publications ; un renommage n'en est pas un. Un rôle quitté ne se rouvre pas sur une conversation plus ancienne |
 | `GET /team` | l'équipe d'un coup (ci-dessous) ; pas de 304 |
+| `GET /machines/{m}/closings` | `{closings: [{id, role, sid, at}]}` : ce que le chef d'une équipe demande de fermer ici (ci-dessous) |
+| `POST /machines/{m}/closings/{id}/take` | la machine prend cette demande, une fois : `{id, role, sid}` ; **410** trop tard, déjà prise, du travail est arrivé au rôle, ou pas pour elle |
+| `POST /machines/{m}/closings/{id}/refuse` `{"code"}` | elle l'a prise et n'a pas fermé : `working`, `asking`, `typing`, `gone`, `failed` |
 | `GET /machines/{m}/openings` | `{openings: [{id, role, at}]}` : ce que la personne demande d'ouvrir ici (ci-dessous) |
 | `POST /machines/{m}/openings/{id}/take` | la machine prend cette demande, une fois : `{id, role}` ; **410** trop tard, déjà prise, ou pas pour elle |
 | `POST /machines/{m}/openings/{id}/refuse` `{"code"}` | elle l'a prise et n'a pas ouvert : `held`, `left`, `sessions`, `memory`, `account`, `folder`, `conversation`, `failed` |
@@ -389,6 +392,10 @@ sans ce programme les envoie par son extension : `GET /machines/{m}/talks` rend 
 **Ouvrir depuis la page** (`yah/openings.py`). La personne seule le demande, pour un rôle fermé (`POST /api/roles/{rôle}/open`, sans corps). yah retient la
 machine où il a tourné en dernier ; elle prend la demande dans les 10 minutes, avant d'ouvrir, puis ouvre d'après son propre registre et avec toutes les gardes d'un
 réveil. Rien d'autre que le nom du rôle ne lui vient de yah, et rien d'autre qu'un code n'en revient. Pas de nouvel essai : la personne redemande. 10 par heure. Une demande s'efface après 90 jours.
+
+**Fermer la session d'un rôle** (`yah/closings.py`). Le chef direct du rôle seul le demande (outil role, `close`), pour une session au repos, sans demande en
+« maintenant », où la personne n'a pas écrit depuis 30 minutes et qui n'attend rien d'elle. yah vise la session ouverte (`sid`) ; sa machine prend la demande dans
+les 10 minutes, regarde de nouveau, puis ferme celle-là et aucune autre. La conversation est gardée, et une demande la rouvre. Rien ne se ferme sans ce geste. 30 par heure.
 
 **Les modèles de rôle** (`yah/models/*.md`) : ce qui revient d'un projet à l'autre pour
 coo, cto, infra, ship et ui. `GET /models` les rend, `{models: [{name, line, body}]}`. Ils servent d'inspiration à qui
