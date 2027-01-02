@@ -3,7 +3,9 @@ import type { Role, State, Team } from '@/api/queries'
 import { cn } from '@/lib/cn'
 import { tint } from '@/lib/tint'
 import { everyRole, type Filter, type Section, sectionsOf, shownState } from '@/lib/roles'
+import { CrewLine, useCrews } from './CrewLine'
 import { RoleRow } from './RoleRow'
+import { foldedOf } from '@/lib/crews'
 import { Dot, stateText } from './State'
 import { at } from '@/lib/place'
 
@@ -25,8 +27,12 @@ const SAID: [State, (count: number) => string][] = [
 ]
 const countOf = (roles: Role[], state: State) => roles.filter(one => shownState(one) === state).length
 
-function ProjectSection({ section, isOpen, onToggle }: { section: Section; isOpen: boolean; onToggle: () => void }) {
-  const { roles, closed, title } = section, open = roles.filter(one => shownState(one) !== 'closed').length
+type Given = { section: Section; isOpen: boolean; onToggle: () => void; everyone: Role[] | null; crews: ReturnType<typeof useCrews> }
+
+/** `everyone` : tous les rôles, donné sous l'organigramme seulement ; un filtre ou une recherche ne plie rien. */
+function ProjectSection({ section, isOpen, onToggle, everyone, crews }: Given) {
+  const { rows, closed } = everyone ? foldedOf(section, everyone, crews.choices) : { rows: section.lines.map(line => ({ line })), closed: section.closed }
+  const { roles, title } = section, open = roles.filter(one => shownState(one) !== 'closed').length
   return (
     <section aria-label={title}>
       <div className="flex min-h-11 items-center justify-between gap-3 border-b border-line">
@@ -44,7 +50,7 @@ function ProjectSection({ section, isOpen, onToggle }: { section: Section; isOpe
       </div>
       {isOpen && (
         <>
-          <ul>{section.lines.map(one => <RoleRow key={one.role.name} {...one} />)}</ul>
+          <ul>{rows.map(one => 'crew' in one ? <CrewLine key={`equipe:${one.crew.chief}`} crew={one.crew} onToggle={crews.toggle} className="lg:pr-1.5" /> : <RoleRow key={one.line.role.name} {...one.line} />)}</ul>
           {closed.length > 0 && (
             <details open={closed.some(one => one.opening) || undefined}>
               <summary className="flex min-h-11 cursor-pointer items-center gap-3 py-1.5 text-[13px] text-mute hover:text-ink lg:px-1.5">
@@ -64,7 +70,7 @@ function ProjectSection({ section, isOpen, onToggle }: { section: Section; isOpe
 export function RoleList({ team }: { team: Team }) {
   const [filter, setFilter] = useState<Filter>('all')
   const [query, setQuery] = useState('')
-  const folded = useFolded(), roles = everyRole(team)
+  const folded = useFolded(), crews = useCrews(), roles = everyRole(team)
   const filters: [Filter, string][] = [
     ['all', 'Tout'], ['waiting', "T'attendent"], ['working', 'Au travail'], ['idle', 'Au repos'], ['closed', 'Fermés'],
   ]
@@ -85,7 +91,7 @@ export function RoleList({ team }: { team: Team }) {
           className="h-11 rounded-full border border-line bg-desk px-4 text-base lg:h-9 lg:w-64 lg:text-sm" />
       </div>
       {sections.map(one => (
-        <ProjectSection key={one.name} section={one} isOpen={!isTree || !folded.names.includes(one.name)} onToggle={() => folded.toggle(one.name)} />
+        <ProjectSection key={one.name} section={one} isOpen={!isTree || !folded.names.includes(one.name)} onToggle={() => folded.toggle(one.name)} everyone={isTree ? roles : null} crews={crews} />
       ))}
       {!sections.length && <p className="py-10 text-center text-mute">{query ? 'Aucun agent de ce nom.' : 'Aucun agent dans cet état.'}</p>}
     </div>

@@ -1,6 +1,6 @@
 import { TaskLink } from '@/components/task/TaskLink'
 import { useState } from 'react'
-import { useAnswer, useFinish, useHandOver, usePutOff } from '@/api/queries'
+import { useAnswer, useClose, useFinish, useHandOver, usePutOff } from '@/api/queries'
 import type { components } from '@/api/schema'
 import { openCard } from '@/lib/card'
 import { cn } from '@/lib/cn'
@@ -8,12 +8,13 @@ import { lasting } from '@/lib/time'
 import { dayText } from '@/lib/todos'
 import { Agent, Problem, Told, type Act } from './Awaiting'
 import { Later } from './Later'
+import { Moot } from './Moot'
 import { Button } from './ui/button'
 
 /** Une tâche qu'un agent lui confie, seule ou à deux : la dire faite ne demande aucun mot. */
 export function Confided({ task, today, onAct, isOpen }: { task: components['schemas']['Asked']; today: string; onAct: (one: Act) => void; isOpen?: boolean }) {
-  const finish = useFinish(), answer = useAnswer(), handOver = useHandOver(), putOff = usePutOff(), [isWriting, setIsWriting] = useState(false), [text, setText] = useState('')
-  const who = task.role ?? 'la session', isBusy = finish.isPending || finish.isSuccess || answer.isPending || answer.isSuccess || handOver.isPending || handOver.isSuccess || putOff.isPending || putOff.isSuccess
+  const finish = useFinish(), answer = useAnswer(), handOver = useHandOver(), putOff = usePutOff(), close = useClose(), [isWriting, setIsWriting] = useState(false), [text, setText] = useState('')
+  const who = task.role ?? 'la session', isBusy = finish.isPending || finish.isSuccess || answer.isPending || answer.isSuccess || handOver.isPending || handOver.isSuccess || putOff.isPending || putOff.isSuccess || close.isPending || close.isSuccess
   const send = () => answer.mutate({ id: task.id, upTo: task.upTo, text }, {
     onSuccess: () => onAct({ id: task.id, said: task.isShared ? `Réponse envoyée à ${who}, qui reprend la tâche.` : `Réponse envoyée à ${who}. La tâche est finie.` }),
   })
@@ -50,13 +51,15 @@ export function Confided({ task, today, onAct, isOpen }: { task: components['sch
           ))}
           <Button variant={task.options.length ? 'outline' : 'primary'} className="flex-1 sm:flex-none sm:px-6" disabled={isBusy}
             onClick={() => finish.mutate({ id: task.id, upTo: task.upTo }, { onSuccess: () => onAct({ id: task.id, said: `C'est fait : ${who} le sait.`, canUndo: true }) })}>C'est fait</Button>
+          <Moot className="flex-1 sm:flex-none sm:px-6" isBusy={isBusy}
+            onClick={() => close.mutate({ id: task.id, upTo: task.upTo }, { onSuccess: () => onAct({ id: task.id, said: `Plus la peine : ${who} le sait.` }) })} />
           <Button className="flex-1 sm:flex-none sm:px-6" disabled={isBusy} onClick={() => setIsWriting(true)}>Répondre</Button>
           {task.canHandOver && <Button className="flex-1 sm:flex-none sm:px-6" disabled={isBusy}
             onClick={() => handOver.mutate({ id: task.id, upTo: task.upTo }, { onSuccess: () => onAct({ id: task.id, said: `Rendue à ${who}, qui la fait seul.` }) })}>Non, fais-le toi</Button>}
           <Later variant="ghost" today={today} due={task.due} isBusy={isBusy} onPick={range} />
         </div>
       )}
-      <Problem error={finish.error ?? answer.error ?? handOver.error ?? putOff.error} />
+      <Problem error={finish.error ?? answer.error ?? handOver.error ?? putOff.error ?? close.error} />
     </section>
   )
 }

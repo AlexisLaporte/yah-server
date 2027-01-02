@@ -2,6 +2,7 @@ import { PLACE } from '@/lib/place'
 import { useEffect, useState } from 'react'
 import type { useGesture } from '@/api/tasks'
 import { Later } from '@/components/Later'
+import { Moot } from '@/components/Moot'
 import { Button } from '@/components/ui/button'
 import { answerSaid, nameOf, type WholeTask } from '@/lib/tasks'
 
@@ -18,9 +19,8 @@ export function TaskAct({ task, act, today }: Given) {
   const isAway = isHers && task.column === 'dated'
   const others = [
     can.has('done') && !isHers && { said: "C'est fait", go: () => go('done', { upTo }) },
-    can.has('close') && { said: 'Fermer sans répondre', go: () => go('close', { upTo }) },
   ].filter(one => !!one)
-  if (!options.length && !others.length && !['done', 'read', 'undo', 'putOff', 'handOver'].some(one => can.has(one as 'done'))) return null
+  if (!options.length && !others.length && !['done', 'close', 'read', 'undo', 'putOff', 'handOver'].some(one => can.has(one as 'done'))) return null
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap gap-2">
@@ -28,6 +28,7 @@ export function TaskAct({ task, act, today }: Given) {
           <Button key={option} variant={choice === 0 ? 'primary' : 'outline'} disabled={isBusy} className="w-full py-2 whitespace-normal sm:w-auto sm:shrink" onClick={() => go('answer', { choice, upTo })}>{option}</Button>
         ))}
         {can.has('done') && isHers && <Button variant={options.length ? 'outline' : 'primary'} disabled={isBusy} onClick={() => go('done', { upTo })}>C'est fait</Button>}
+        {can.has('close') && <Moot isBusy={isBusy} onClick={() => go('close', { upTo })} />}
         {can.has('handOver') && <Button disabled={isBusy} onClick={() => go('hand-over', { upTo })}>Non, fais-le toi</Button>}
         {can.has('read') && <Button disabled={isBusy} onClick={() => go('read', { upTo })}>Marquer lu</Button>}
         {can.has('undo') && <Button disabled={isBusy} onClick={() => go('undo')}>Annuler « C'est fait »</Button>}

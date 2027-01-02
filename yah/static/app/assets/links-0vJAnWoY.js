@@ -1,0 +1,1 @@
+import{H as e}from"./index-BhZzTYQm.js";var t=e();function n(e,n=location.origin){let r=RegExp(`(${n.replace(/[.*+?^${}()|[\]\\]/g,`\\$&`)}/(?:[\\w\\-./?=%&]*[\\w\\-/=%])?)`,`u`);return e.split(r).map((e,n)=>n%2?t.jsx(`a`,{href:e,className:`underline underline-offset-2`,children:e},n):e)}export{n as t};

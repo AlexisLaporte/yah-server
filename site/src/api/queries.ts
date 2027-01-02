@@ -64,6 +64,8 @@ export const useFinish = () => useGesture(({ id, upTo }: { id: number; upTo: num
 export const useHandOver = () => useGesture(({ id, upTo }: { id: number; upTo: number }) => post(`/api/tasks/${id}/hand-over`, { upTo }))
 /** Vue, et rien à faire avant ce jour ; sans jour, elle revient maintenant. */
 export const usePutOff = () => useGesture(({ id, upTo, until }: { id: number; upTo: number; until: string | null }) => post(`/api/tasks/${id}/put-off`, { upTo, until }))
+/** « Plus la peine » : la tâche s'arrête sans réponse. */
+export const useClose = () => useGesture(({ id, upTo }: { id: number; upTo: number }) => post(`/api/tasks/${id}/close`, { upTo }))
 export const useUndo = () => useGesture((id: number) => post(`/api/demands/${id}/undo`, {}))
 
 /** Les messages déjà lus, seulement si on les demande. */

@@ -1,0 +1,1 @@
+import{H as e,O as t,w as n,x as r}from"./index-BhZzTYQm.js";var i=e();function a({id:e,old:a=`demande`,className:o,children:s}){return n()?i.jsx(t,{to:`/taches/${e}`,className:o,children:s}):i.jsx(`a`,{href:r(`/${a}/${e}`),className:o,children:s})}export{a as t};
