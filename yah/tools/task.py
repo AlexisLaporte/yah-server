@@ -29,7 +29,9 @@ DESCRIPTION = (
     "rôle sous toi. Ce que tu attends de la personne : l'outil ask. Une session sans rôle garde une liste sur son poste.")
 # Ce qui s'ajoute, et ce qui change, avec YAH_DELEGATES.
 DELEGATES = ("Une demande a un responsable, qui en répond, et un délégué, qui la fait. Le délégué la clôt lui-même quand c'est son tour ; s'il lui faut une réponse, il rend le tour "
-             "(turn) au lieu de clore ou d'attendre, et le retrouve avec elle.")
+             "(turn) au lieu de clore ou d'attendre, et le retrouve avec elle. Ne renvoie une tâche à la personne que pour une question nouvelle, ou un geste qu'elle seule peut "
+             "faire, jamais pour dire où tu en es. Si elle t'a répondu dans la conversation, ou si ta question ne sert plus, reprends la tâche (turn, à ton propre nom) au lieu "
+             "de la lui laisser.")
 WITH_DELEGATES = {"turn": (
     "update : donne le tour, avec result : ta part, et ce que tu attends. À un humain (« personne » pour la tienne, ou quelqu'un de ton groupe), ou au rôle qui t'a confié la "
     "demande. Tu en restes le délégué : sa réponse te rend le tour, et tu la clos. S'il n'a rien à y faire avant un jour précis (un rendez-vous), donne ce jour avec when : elle "
